@@ -329,8 +329,6 @@ object CtwingWebViewHook {
             } catch (e: Exception) {
                 log("loadUrl(javascript:) failed: ${e.message}")
             }
-
-            startIpcPoller()
         }
     }
 
