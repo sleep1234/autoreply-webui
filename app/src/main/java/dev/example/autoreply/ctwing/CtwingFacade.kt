@@ -368,18 +368,8 @@ object CtwingFacade {
             XposedBridge.log("$TAG rebuild failed: ${e.message}")
         }
     }
-    /** POST operationCommit via WebView (for rebind JKCB). */
-    suspend fun operationCommit(payload: String) {
-        acquireWakeLock()
-        val escaped = escapeJs(payload)
-        fireJs("window.__ctwing.operationCommit('$escaped')")
-    }
-
     /**
-     * 通用 JS service 调用：先确保 SPA 就绪 → fire → poll __dshResult → 返回。
-     * queryCard / diagnoseCard / rebindCard 都走这个统一通道，
-     * sbu1 自动加密参数、解密响应。
-     */
+     * 统一 JS service 调用：先确保 SPA 就绪 → fire → poll __dshResult → 返回。 */
     suspend fun callServiceAndWait(method: String, argJson: String, timeoutMs: Long = 30_000L): String {
         // 先确保 SPA 已加载（否则 __findService 找不到任何组件）
         if (!ensureReady(20_000L)) {
