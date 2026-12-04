@@ -10,18 +10,10 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * High-level API facade for the CTWing H5 bridge.
- *
- * Works in two modes:
- *   SAME-PROCESS — WebView is in the current process; [callJs] uses
- *     [CtwingWebViewHook.evaluateJs] directly.
- *   CROSS-PROCESS (IPC) — WebView is in :tools process; requests are
- *     written to a shared file under WeChat's data dir, the tools-side
- *     poller executes them, and results come back through the same IPC.
  */
 object CtwingFacade {
 
     private const val TAG = "[CTWing-Facade]"
-    private val ridGen = AtomicLong(0)
 
     /** Max wait for a single JS API call (ms). */
     private const val TIMEOUT_MS = 15_000L
@@ -67,7 +59,7 @@ object CtwingFacade {
      * in X5 sandbox). Returns true if token was captured.
      */
     suspend fun pullToken(): Boolean {
-        // 缓存时效：10 分钟内刚拉过且缓存有效，直接返回，避免频繁 evaluateJavascript IPC
+        // 缓存时效：10 分钟内刚拉过且缓存有效，直接返回
         val cached = NativeHttp.cachedToken
         if (cached != null && cached.isNotBlank() &&
             (System.currentTimeMillis() - lastTokenPullAt) < TOKEN_CACHE_TTL_MS) {
@@ -191,11 +183,10 @@ object CtwingFacade {
         return rebuildAndWait(timeoutMs)
     }
 
+    /** Pull token from SPA. Deletes stale comment about IPC. */
     suspend fun forceRebuild(timeoutMs: Long = 30_000L): Boolean {
         XposedBridge.log("$TAG force rebuild (token expired)")
-        // 续期：不杀 H5，只在已有 WebView 上 reload OAuth URL 换新 token。
-        // 重绑 401 重试用的是 NativeHttp POST（不依赖 WebView XHR），
-        // 只需要新鲜 token，不需要新鲜 H5。
+        // reload OAuth 换新 token，WebView 存活→reload 池内 WebView，否则→rebuild
         val wv = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn")
         val ok = if (wv != null) {
             XposedBridge.log("$TAG forceRebuild: reload OAuth on existing WebView")
