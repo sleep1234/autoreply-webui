@@ -397,24 +397,48 @@ object CtwingJsInjector {
             },
 
             // ---- POST operationCommit (for rebind: JKCB) ----
+            // 走 SPA 自己的 axios 服务（sbu1 拦截器自动加密 + 补头），
+            // 不用原生 XHR 发明文（会被 403）。
             operationCommit: function(payloadStr) {
                 window.__ctwingRecon._queryStatus = 'starting';
                 window.__dshResult = '';
                 try {
-                    var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
-                    var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
-                    var url = base + '/webapp-font/admin-api/bpm/service-assistant/operationCommit';
-                    var xhr = new XMLHttpRequest();
-                    xhr.open('POST', url, true);
-                    xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8');
-                    if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
-                    xhr.onreadystatechange = function(){
-                        if (xhr.readyState === 4) {
-                            window.__dshResult = JSON.stringify({status:xhr.status, body:xhr.responseText});
+                    var payload = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
+                    var svc = discoverVueService();
+                    var url = '/webapp-font/admin-api/bpm/service-assistant/operationCommit';
+                    if (svc && typeof svc.post === 'function') {
+                        // 走 SPA 的 axios/http 服务，sbu1 自动加密+加头
+                        svc.post(url, payload).then(function(resp) {
+                            var body = (resp && resp.data !== undefined) ? resp.data : resp;
+                            window.__dshResult = JSON.stringify({status:(resp && resp.status)||200, body: typeof body === 'string' ? body : JSON.stringify(body)});
                             window.__ctwingRecon._queryStatus = 'operationCommit-ok';
-                        }
-                    };
-                    xhr.send(payloadStr);
+                        }).catch(function(e) {
+                            var msg = (e && e.message) ? e.message : String(e);
+                            var respBody = (e && e.response && e.response.data !== undefined) ? e.response.data : null;
+                            if (respBody !== null) {
+                                window.__dshResult = JSON.stringify({status:(e.response && e.response.status)||0, body: typeof respBody === 'string' ? respBody : JSON.stringify(respBody)});
+                            } else {
+                                window.__dshResult = JSON.stringify({error:true,msg:msg});
+                            }
+                            window.__ctwingRecon._queryStatus = 'operationCommit-err';
+                        });
+                    } else {
+                        // 兜底：找不到 axios 服务，退回原生 XHR（可能 403）
+                        var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
+                        var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
+                        var fullUrl = base + url;
+                        var xhr = new XMLHttpRequest();
+                        xhr.open('POST', fullUrl, true);
+                        xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8');
+                        if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+                        xhr.onreadystatechange = function(){
+                            if (xhr.readyState === 4) {
+                                window.__dshResult = JSON.stringify({status:xhr.status, body:xhr.responseText});
+                                window.__ctwingRecon._queryStatus = 'operationCommit-ok';
+                            }
+                        };
+                        xhr.send(payloadStr);
+                    }
                 } catch(e) {
                     window.__dshResult = JSON.stringify({error:true,msg:e.message||''});
                     window.__ctwingRecon._queryStatus = 'operationCommit-err';
