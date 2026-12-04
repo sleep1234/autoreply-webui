@@ -69,7 +69,18 @@ object NativeHttp {
                 instanceFollowRedirects = false
                 for ((k, v) in COMMON_HEADERS) setRequestProperty(k, v)
                 setRequestProperty("Authorization", "Bearer $token")
-                cachedCookie?.let { setRequestProperty("Cookie", it) }
+                // Cookie: 拼接系统 CookieManager 的会话 cookie + ACCESS_TOKEN
+                // CookieManager 拿不到 JS 设的 document.cookie (ACCESS_TOKEN)，
+                // 但 CTWing CSRF 校验需要它在 Cookie 头里
+                val cookieHeader = buildString {
+                    cachedCookie?.let {
+                        if (it.isNotBlank() && !it.contains("ACCESS_TOKEN=")) {
+                            append(it).append("; ")
+                        }
+                    }
+                    append("ACCESS_TOKEN=$token")
+                }
+                setRequestProperty("Cookie", cookieHeader)
                 setRequestProperty("Origin", "https://tywlonestop.ctwing.cn:8081")
                 setRequestProperty("Referer", "https://tywlonestop.ctwing.cn:8081/web-apps/")
             }
@@ -114,7 +125,16 @@ object NativeHttp {
                 for ((k, v) in COMMON_HEADERS) setRequestProperty(k, v)
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("Content-Type", "application/json;charset=UTF-8")
-                cachedCookie?.let { setRequestProperty("Cookie", it) }
+                // Cookie: 拼接系统 CookieManager 的会话 cookie + ACCESS_TOKEN
+                val cookieHeader = buildString {
+                    cachedCookie?.let {
+                        if (it.isNotBlank() && !it.contains("ACCESS_TOKEN=")) {
+                            append(it).append("; ")
+                        }
+                    }
+                    append("ACCESS_TOKEN=$token")
+                }
+                setRequestProperty("Cookie", cookieHeader)
                 setRequestProperty("Origin", "https://tywlonestop.ctwing.cn:8081")
                 setRequestProperty("Referer", "https://tywlonestop.ctwing.cn:8081/web-apps/")
             }
