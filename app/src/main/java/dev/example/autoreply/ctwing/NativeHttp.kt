@@ -22,10 +22,7 @@ object NativeHttp {
     // 通用请求头
     private val COMMON_HEADERS = mapOf(
         "Accept" to "application/json, text/plain, */*",
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; WeChat) AppleWebKit/537.36",
-        "Sec-Fetch-Site" to "same-origin",
-        "Sec-Fetch-Mode" to "cors",
-        "Sec-Fetch-Dest" to "empty",
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; WeChat) AppleWebKit/537.36"
     )
 
     // ---- 核心方法 ----
@@ -69,18 +66,7 @@ object NativeHttp {
                 instanceFollowRedirects = false
                 for ((k, v) in COMMON_HEADERS) setRequestProperty(k, v)
                 setRequestProperty("Authorization", "Bearer $token")
-                // Cookie: 拼接系统 CookieManager 的会话 cookie + ACCESS_TOKEN
-                // CookieManager 拿不到 JS 设的 document.cookie (ACCESS_TOKEN)，
-                // 但 CTWing CSRF 校验需要它在 Cookie 头里
-                val cookieHeader = buildString {
-                    cachedCookie?.let {
-                        if (it.isNotBlank() && !it.contains("ACCESS_TOKEN=")) {
-                            append(it).append("; ")
-                        }
-                    }
-                    append("ACCESS_TOKEN=$token")
-                }
-                setRequestProperty("Cookie", cookieHeader)
+                cachedCookie?.let { setRequestProperty("Cookie", it) }
                 setRequestProperty("Origin", "https://tywlonestop.ctwing.cn:8081")
                 setRequestProperty("Referer", "https://tywlonestop.ctwing.cn:8081/web-apps/")
             }
@@ -125,16 +111,7 @@ object NativeHttp {
                 for ((k, v) in COMMON_HEADERS) setRequestProperty(k, v)
                 setRequestProperty("Authorization", "Bearer $token")
                 setRequestProperty("Content-Type", "application/json;charset=UTF-8")
-                // Cookie: 拼接系统 CookieManager 的会话 cookie + ACCESS_TOKEN
-                val cookieHeader = buildString {
-                    cachedCookie?.let {
-                        if (it.isNotBlank() && !it.contains("ACCESS_TOKEN=")) {
-                            append(it).append("; ")
-                        }
-                    }
-                    append("ACCESS_TOKEN=$token")
-                }
-                setRequestProperty("Cookie", cookieHeader)
+                cachedCookie?.let { setRequestProperty("Cookie", it) }
                 setRequestProperty("Origin", "https://tywlonestop.ctwing.cn:8081")
                 setRequestProperty("Referer", "https://tywlonestop.ctwing.cn:8081/web-apps/")
             }
