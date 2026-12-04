@@ -347,42 +347,6 @@ object CtwingKeywordRouter {
         }
     }
 
-    /**
-     * 通用 NativeHttp GET 请求：自动处理 token 拉取 + 401 重建重试。
-     * [request] 是具体请求闭包（queryCard / diagnose），返回 API 原始响应字符串。
-     */
-    internal suspend fun nativeGetWithRetry(
-        tag: String,
-        request: (token: String) -> String,
-    ): String? {
-        CtwingFacade.pullTokenOrRebuild()
-        var token = NativeHttp.cachedToken ?: ""
-        // token 为空（非 null 但空串）：说明 WebView 登录态已彻底失效，需强制重建
-        if (token.isBlank()) {
-            XposedBridge.log("$TAG $tag: empty token, force rebuild before request")
-            CtwingFacade.forceRebuild(40_000L)
-            CtwingFacade.pullToken()
-            token = NativeHttp.cachedToken ?: ""
-        }
-        var raw = runCatching { request(token) }.getOrElse { e ->
-            XposedBridge.log("$TAG $tag NativeHttp failed: ${e.message}")
-            null
-        }
-        // 401 token 过期：强制重建 OAuth 换新 token，重试一次
-        if (raw != null && raw.contains("\"code\":401")) {
-            XposedBridge.log("$TAG $tag: 401, force rebuild + retry")
-            CtwingFacade.forceRebuild(40_000L)
-            CtwingFacade.pullToken()
-            val newToken = NativeHttp.cachedToken ?: ""
-            raw = runCatching { request(newToken) }.getOrElse { e ->
-                XposedBridge.log("$TAG $tag retry failed: ${e.message}")
-                null
-            }
-        }
-        CtwingFacade.releaseWakeLock()
-        return raw
-    }
-
     /** CTROBF1 ciphertext marker (the API returns this when undecrypted). */
     private fun isCiphertext(s: String): Boolean =
         s.isNotEmpty() && (s[0] == '\u001e' || s.contains("CTROBF"))
@@ -431,7 +395,7 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * Parse readApiResponses() JSON and return the most likely card-info body.
+     * Parse service result JSON and return the most likely card-info body.
      * Prefers a JSON response (200) whose body is an object/array; skips
      * the 403 anti-bot HTML page.
      */

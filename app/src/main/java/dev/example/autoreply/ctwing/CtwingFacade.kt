@@ -76,7 +76,7 @@ object CtwingFacade {
                 XposedBridge.log("$TAG pullToken: token captured (${token.length} chars)")
             } else {
                 // token 为空但旧缓存可能有效：WebView 刚 reload OAuth 时 SPA 未就绪会读不到 cookie。
-                // 不清空旧缓存——如果旧 token 已过期，NativeHttp 会收到 401 并由 nativeGetWithRetry 兜底重建。
+                // 不清空旧缓存——token 为空可能只是 WebView 未就绪
                 XposedBridge.log("$TAG pullToken: empty token from WebView (keeping cached if any)")
             }
             if (bond.isNotBlank()) {
@@ -126,18 +126,6 @@ object CtwingFacade {
         }.recoverCatching {
             org.json.JSONObject(org.json.JSONTokener(raw).nextValue() as String)
         }.getOrNull()
-    }
-    /** Read last API capture — fast bridge check first, then short evaluateJavascript fallback. */
-    suspend fun readApiResponses(): String {
-        // 1. JS bridge callback（onApiCapture 写入）：最快
-        val resp = CtwingJsBridge.lastApiResponse
-        if (resp != null) return resp
-        // 2. window.__dshResult（diagnoseCard/queryCard 异步结果写入这里）
-        val wv = CtwingWebViewHook.currentWebView() ?: return "null"
-        return CtwingWebViewHook.evaluateJsForResult(wv,
-            "(function(){var r=window.__dshResult||'';if(!r){r=window.__ctwingRecon&&window.__ctwingRecon._queryRaw||'';}return r;})()",
-            2_000L  // short timeout, fail fast so polling loop can retry
-        ) ?: "null"
     }
 
     /** Poll window.__dshResult (async fetch result channel), short 2s timeout. */
@@ -453,9 +441,6 @@ object CtwingFacade {
         XposedBridge.log("$TAG fireJs: executing ${clean.take(60)}")
         CtwingWebViewHook.evaluateJs(wv, clean)
     }
-
-    /** True if the SPA bridge is accessible (local or via IPC). */
-    fun isReady(): Boolean = CtwingWebViewHook.isInjected()
 
     // ------------------------------------------------------------------
     //  Internal

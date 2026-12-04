@@ -194,9 +194,6 @@ object CtwingJsInjector {
 
         // ============================================================
         // 2. PASSIVE RESPONSE CAPTURE — getter-only hook on XHR response.
-        //    Does NOT wrap/replace any method, so it cannot interfere with
-        //    sbu1's encryption. Only observes the DECRYPTED responseText
-        //    after sbu1 has written it, storing a copy for readApiResponses.
         // ============================================================
 
         (function() {
@@ -612,25 +609,6 @@ object CtwingJsInjector {
                         }
                     }
                 }
-            },
-
-            /** Sync read. If _queryRaw or _diagRaw is set (fetch-based call), parse
-             *  it on the JS side to avoid nested quote-escaping problems. */
-            readApiResponses: function() {
-                var d = window.__ctwingRecon || {};
-                // If fetch-based query or diagnose succeeded, return parsed result
-                var raw = d._queryRaw || d._diagRaw;
-                if (raw) {
-                    try {
-                        var parsed = JSON.parse(raw);
-                        var result = { q: d._queryStatus, ok: true, data: parsed, dom: '' };
-                        return JSON.stringify(result);
-                    } catch(e) {
-                        return JSON.stringify({ q: d._queryStatus, ok: false, raw: raw.substring(0, 500), dom: '' });
-                    }
-                }
-                // No fetch result yet — return status only (so Kotlin knows it's pending)
-                return JSON.stringify({ q: d._queryStatus || 'pending', ok: false, raw: null, dom: '' });
             },
 
             extractCredentials: function() {
