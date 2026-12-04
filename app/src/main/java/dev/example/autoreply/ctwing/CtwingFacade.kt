@@ -474,10 +474,8 @@ object CtwingFacade {
     @Volatile
     private var wakeLock: PowerManager.WakeLock? = null
 
-    /** Hold a wake lock so the WebView's JS engine stays alive during screen-off.
-     *  Uses SCREEN_DIM_WAKE_LOCK: screen stays on but dimmed (user barely notices),
-     *  keeping X5 renderer thawed for the duration of the query, then released.
-     *  Fully trigger-based — no background polling. */
+    /** Hold a partial wake lock so the CPU/WebView JS engine stays alive during
+     *  screen-off without turning the screen on. Fully trigger-based. */
     private fun acquireWakeLock() {
         try {
             releaseWakeLock()
@@ -490,15 +488,14 @@ object CtwingFacade {
             val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (pm != null) {
                 val wl = pm.newWakeLock(
-                    PowerManager.SCREEN_DIM_WAKE_LOCK
-                        or PowerManager.ACQUIRE_CAUSES_WAKEUP
+                    PowerManager.PARTIAL_WAKE_LOCK
                         or PowerManager.ON_AFTER_RELEASE,
                     "ctwing:autoreply"
                 )
                 wl.setReferenceCounted(false)
                 wl.acquire(50_000L)
                 wakeLock = wl
-                XposedBridge.log("$TAG wake lock acquired (SCREEN_DIM, 50s)")
+                XposedBridge.log("$TAG wake lock acquired (PARTIAL, 50s)")
             }
         } catch (e: Exception) {
             XposedBridge.log("$TAG wake lock failed: ${e.message}")
