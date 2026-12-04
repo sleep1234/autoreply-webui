@@ -513,7 +513,7 @@ object CtwingJsInjector {
                 window.__dshResult = '';
                 try {
                     var payload = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
-                    var svc = window.__ctwingService || __findService();
+                    var svc = __findServiceWith('rebindCard');
                     if (svc && typeof svc.rebindCard === 'function') {
                         LOG('calling SPA rebindCard');
                         svc.rebindCard(payload).then(function(resp) {
