@@ -397,38 +397,98 @@ object CtwingJsInjector {
             },
 
             // ---- POST operationCommit (for rebind: JKCB) ----
-            // 走 SPA 自己的 axios 服务（sbu1 拦截器自动加密 + 补头），
-            // 不用原生 XHR 发明文（会被 403）。
+            // 遍历 Vue 组件树找到 SPA 自己的 service 实例（有 rebindCard 方法），
+            // 直接调用它 → sbu1 自动加密请求体 + 解密响应 + 补全所有头。
+            // 不再走原生 XHR 或 NativeHttp。
             operationCommit: function(payloadStr) {
                 window.__ctwingRecon._queryStatus = 'starting';
                 window.__dshResult = '';
+
                 try {
                     var payload = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
-                    var svc = discoverVueService();
-                    var url = '/webapp-font/admin-api/bpm/service-assistant/operationCommit';
-                    if (svc && typeof svc.post === 'function') {
-                        // 走 SPA 的 axios/http 服务，sbu1 自动加密+加头
-                        svc.post(url, payload).then(function(resp) {
-                            var body = (resp && resp.data !== undefined) ? resp.data : resp;
-                            window.__dshResult = JSON.stringify({status:(resp && resp.status)||200, body: typeof body === 'string' ? body : JSON.stringify(body)});
-                            window.__ctwingRecon._queryStatus = 'operationCommit-ok';
-                        }).catch(function(e) {
-                            var msg = (e && e.message) ? e.message : String(e);
-                            var respBody = (e && e.response && e.response.data !== undefined) ? e.response.data : null;
-                            if (respBody !== null) {
-                                window.__dshResult = JSON.stringify({status:(e.response && e.response.status)||0, body: typeof respBody === 'string' ? respBody : JSON.stringify(respBody)});
-                            } else {
-                                window.__dshResult = JSON.stringify({error:true,msg:msg});
+
+                    // 遍历 Vue 3 组件树，找持有 rebindCard 方法的 service 对象
+                    var rebindFn = null;
+                    try {
+                        var appEl = document.querySelector('#app');
+                        if (appEl && appEl.__vue_app__) {
+                            var root = appEl.__vue_app__._instance;
+                            if (root) {
+                                var visited = new Set();
+                                var queue = [root];
+                                var depth = 0;
+                                while (queue.length > 0 && depth < 30) {
+                                    var comp = queue.shift();
+                                    if (!comp || visited.has(comp)) continue;
+                                    visited.add(comp);
+                                    // 检查 setupState / ctx / proxy 中的对象
+                                    var st = comp.setupState;
+                                    if (st) {
+                                        for (var k in st) {
+                                            var v = st[k];
+                                            if (v && typeof v === 'object' && typeof v.rebindCard === 'function') {
+                                                rebindFn = v.rebindCard.bind(v);
+                                                LOG('found rebindCard in setupState.' + k);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (!rebindFn && comp.ctx) {
+                                        for (var k2 in comp.ctx) {
+                                            var v2 = comp.ctx[k2];
+                                            if (v2 && typeof v2 === 'object' && typeof v2.rebindCard === 'function') {
+                                                rebindFn = v2.rebindCard.bind(v2);
+                                                LOG('found rebindCard in ctx.' + k2);
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    if (rebindFn) break;
+                                    // enqueue children
+                                    var sub = comp.subTree;
+                                    if (sub) {
+                                        if (sub.component) queue.push(sub.component);
+                                        var children = sub.children || sub.dynamicChildren;
+                                        if (children) {
+                                            for (var ci = 0; ci < children.length; ci++) {
+                                                if (children[ci] && children[ci].component)
+                                                    queue.push(children[ci].component);
+                                            }
+                                        }
+                                    }
+                                    depth++;
+                                }
                             }
-                            window.__ctwingRecon._queryStatus = 'operationCommit-err';
-                        });
+                        }
+                    } catch(e2) { LOG('component walk err: ' + (e2.message||e2)); }
+
+                    if (rebindFn) {
+                        LOG('calling SPA rebindCard with payload');
+                        var promise = rebindFn(payload);
+                        if (promise && typeof promise.then === 'function') {
+                            promise.then(function(resp) {
+                                var body = JSON.stringify(resp);
+                                window.__dshResult = body;
+                                window.__ctwingRecon._queryStatus = 'operationCommit-ok';
+                                LOG('rebindCard resolved: ' + body.substring(0, 200));
+                            }).catch(function(e) {
+                                window.__dshResult = JSON.stringify({error:true,msg:e&&e.message?e.message:''+e,code:(e&&e.code)||-1});
+                                window.__ctwingRecon._queryStatus = 'operationCommit-err';
+                                LOG('rebindCard rejected: ' + (e&&e.message?e.message:''+e));
+                            });
+                        } else {
+                            // 同步返回，直接写结果
+                            window.__dshResult = JSON.stringify(promise || {});
+                            window.__ctwingRecon._queryStatus = 'operationCommit-ok';
+                        }
                     } else {
-                        // 兜底：找不到 axios 服务，退回原生 XHR（可能 403）
+                        // 兜底：找不到 rebindCard，退回原生 XHR（可能失败）
+                        LOG('no rebindCard found, fallback XHR');
                         var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
                         var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
-                        var fullUrl = base + url;
+                        var url = base + '/webapp-font/admin-api/bpm/service-assistant/operationCommit';
                         var xhr = new XMLHttpRequest();
-                        xhr.open('POST', fullUrl, true);
+                        xhr.open('POST', url, true);
                         xhr.setRequestHeader('Content-Type', 'application/json;charset=UTF-8');
                         if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
                         xhr.onreadystatechange = function(){
