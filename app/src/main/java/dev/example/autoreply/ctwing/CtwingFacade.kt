@@ -418,9 +418,11 @@ object CtwingFacade {
                 putExtra("show_bottom", false)
                 // WechatMultiWebview 方案：H5 打开在独立任务栈，不抢微信前台
                 // NEW_DOCUMENT + MULTIPLE_TASK → MMWebViewUI 独立窗口，用户无感
+                // NO_USER_ACTION → 不触发输入事件/不把任务切到前台（关键：静默续期）
                 addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
                     or android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT
                     or android.content.Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+                    or android.content.Intent.FLAG_ACTIVITY_NO_USER_ACTION
                 )
             }
             ctx.startActivity(intent)
