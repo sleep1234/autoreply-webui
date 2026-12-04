@@ -33,7 +33,13 @@ object CtwingJsInjector {
         //        caches result on window.__ctwingService for all callers.
         // ============================================================
         function __findService() {
-            return __findServiceWith('rebindCard') || __findServiceWith('qureyCardInfo');
+            if (window.__ctwingService) return window.__ctwingService;
+            // 尝试多个特征方法，任一命中就缓存整个 service 对象
+            var svc = __findServiceWith('rebindCard') 
+                || __findServiceWith('intelegenceDiagnose')
+                || __findServiceWith('qureyCardInfo');
+            if (svc) window.__ctwingService = svc;
+            return svc;
         }
 
         // 按指定方法名遍历 Vue 组件树，返回持有该方法的 service 对象。
@@ -377,7 +383,12 @@ object CtwingJsInjector {
                 if (/^1[0-9]{10,12}$/.test(id)) type = 'msisdn';
                 else if (/^\d{15}$/.test(id)) type = 'imsi';
 
+                // 先按方法名精确匹配；找不到则用其他方法找到 service 后复用
                 var svc = __findServiceWith('qureyCardInfo');
+                if (!svc) {
+                    svc = window.__ctwingService || __findServiceWith('intelegenceDiagnose') || __findServiceWith('rebindCard');
+                    if (svc) window.__ctwingService = svc;
+                }
                 if (svc && typeof svc.qureyCardInfo === 'function') {
                     svc.qureyCardInfo({type: type, id: id}).then(function(resp) {
                         var body = JSON.stringify(resp);
