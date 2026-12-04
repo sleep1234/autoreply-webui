@@ -402,12 +402,10 @@ object CtwingJsInjector {
                         window.__dshResult = err;
                     });
                 } else {
-                    // fallback: no service, use fetch (plain params, may fail)
+                    // fallback: no service, use fetch (caught by sbu1 proxy)
                     var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
                     var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
                     var url = base + '/webapp-font/admin-api/bpm/service-assistant/querySimBaseInfo?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id);
-                    // 诊断：先写一个标志，让 Kotlin 知道走了 fetch 兜底
-                    window.__dshResult = JSON.stringify({_fallback:'fetch', url:url});
                     fetch(url, {headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}})
                         .then(function(r){return r.text();})
                         .then(function(body){

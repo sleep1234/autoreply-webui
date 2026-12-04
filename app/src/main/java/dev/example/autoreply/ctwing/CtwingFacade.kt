@@ -456,7 +456,8 @@ object CtwingFacade {
         while (System.currentTimeMillis() < deadline) {
             kotlinx.coroutines.delay(1_000L)
             result = pollDshResult()
-            if (result.length > 20 && result != "null") break
+            // 跳过空结果、null、以及诊断标记 _fallback
+            if (result.length > 20 && result != "null" && !result.contains("_fallback")) break
         }
         releaseWakeLock()
         XposedBridge.log("$TAG callService($method) result(${result.length}): ${result.take(300)}")
