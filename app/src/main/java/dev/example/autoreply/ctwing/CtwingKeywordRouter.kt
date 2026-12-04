@@ -169,11 +169,13 @@ object CtwingKeywordRouter {
             when (op) {
                 "query" -> {
                     val idType = inferType(iccid)
-                    val raw = nativeGetWithRetry("query") { token -> NativeHttp.queryCard(token, idType, iccid) }
+                    // 走 SPA service（sbu1 加密参数），不再走 NativeHttp 明文 GET
+                    val raw = CtwingFacade.callServiceAndWait("queryCard", 
+                        // 简单传 iccid，JS 侧自动推断 type
+                        org.json.JSONObject().apply { put("id", iccid) }.toString())
                     // 先检测业务错误（code!=0, data=null）——如"不在查询范围"
                     val errorMsg = raw?.let { extractQueryError(it) }
                     if (errorMsg != null) {
-                        // 业务错误（永久性）：告知原因即可，不引导重试
                         send("⚠️ 查询失败：$errorMsg")
                         return@withLock
                     }
@@ -183,8 +185,9 @@ object CtwingKeywordRouter {
                 }
                 "diagnose" -> {
                     val idType = inferType(iccid)
-                    val raw = nativeGetWithRetry("diagnose") { token -> NativeHttp.diagnose(token, idType, iccid) }
-                    // 先检测业务错误（code!=0）——如 401 未登录
+                    // 走 SPA service（sbu1 加密参数）
+                    val raw = CtwingFacade.callServiceAndWait("diagnoseCard",
+                        org.json.JSONObject().apply { put("id", iccid) }.toString())
                     val errorMsg = raw?.let { extractQueryError(it) }
                     if (errorMsg != null) {
                         send("⚠️ 诊断失败：$errorMsg")

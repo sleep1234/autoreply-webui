@@ -29,6 +29,51 @@ object CtwingJsInjector {
         }
 
         // ============================================================
+        // 0.5  SHARED SERVICE FINDER — walks Vue component tree once,
+        //        caches result on window.__ctwingService for all callers.
+        // ============================================================
+        function __findService() {
+            if (window.__ctwingService) return window.__ctwingService;
+            try {
+                var appEl = document.querySelector('#app');
+                if (!appEl || !appEl.__vue_app__) return null;
+                var root = appEl.__vue_app__._instance;
+                if (!root) return null;
+                var visited = new Set();
+                var queue = [root];
+                while (queue.length > 0) {
+                    var comp = queue.shift();
+                    if (!comp || visited.has(comp)) continue;
+                    visited.add(comp);
+                    var st = comp.setupState;
+                    if (st) {
+                        for (var k in st) {
+                            var v = st[k];
+                            if (v && typeof v === 'object' && typeof v.rebindCard === 'function' && typeof v.qureyCardInfo === 'function') {
+                                window.__ctwingService = v;
+                                LOG('found service in setupState.' + k);
+                                return v;
+                            }
+                        }
+                    }
+                    // enqueue children
+                    var sub = comp.subTree;
+                    if (sub) {
+                        if (sub.component) queue.push(sub.component);
+                        var children = sub.children || sub.dynamicChildren;
+                        if (children) {
+                            for (var ci = 0; ci < children.length; ci++) {
+                                if (children[ci] && children[ci].component)
+                                    queue.push(children[ci].component);
+                            }
+                        }
+                    }
+                }
+            } catch(e) { LOG('findService err: ' + (e.message||e)); }
+            return null;
+        }
+
+        // ============================================================
         // 0. GLOBAL STATE
         // ============================================================
         window.__ctwingRecon = window.__ctwingRecon || { apiResponses: [] };
@@ -304,76 +349,118 @@ object CtwingJsInjector {
             // WARNING: Kotlin raw string — DO NOT add dollar-sign inside JS comments or strings
             // without proper escaping. All ${"$"}xxx are intentional JS dollar-identifiers.
 
-            // ---- Query card — fetch(), token-expired handled by Kotlin rebuild ----
-            queryCard: function(iccid) {
+            // ---- Query card — uses SPA service (sbu1 encrypts params) ----
+            queryCard: function(argStr) {
                 window.__ctwingRecon._queryStatus = 'starting';
                 window.__ctwingRecon._queryRaw = null;
                 window.__dshResult = '';
+                var arg = argStr;
+                if (typeof argStr === 'string') {
+                    try { arg = JSON.parse(argStr); } catch(e) { arg = {id: argStr}; }
+                }
+                var iccid = arg && arg.id ? arg.id : arg;
                 var id = iccid;
                 if (id.length === 20 && id.charAt(0) === '8') id = id.substring(0, 19);
                 var type = 'iccid';
                 if (/^1[0-9]{10,12}$/.test(id)) type = 'msisdn';
                 else if (/^\d{15}$/.test(id)) type = 'imsi';
 
-                var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
-                var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
-                var url = base + '/webapp-font/admin-api/bpm/service-assistant/querySimBaseInfo?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id);
-                window.__dshResult = 'fetching:' + url.substring(url.indexOf('?')+1, 80);
-                fetch(url, {headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}})
-                    .then(function(r){return r.text();})
-                    .then(function(body){
+                var svc = window.__ctwingService || __findService();
+                if (svc && typeof svc.qureyCardInfo === 'function') {
+                    svc.qureyCardInfo({type: type, id: id}).then(function(resp) {
+                        var body = JSON.stringify(resp);
                         window.__ctwingRecon._queryRaw = body;
-                        window.__ctwingRecon._queryStatus = 'query-ok';
+                        window.__ctwingRecon._queryStatus = resp && resp.code === 0 ? 'query-ok' : 'token-expired';
                         window.__dshResult = body;
-                    }).catch(function(e){
-                        var err = JSON.stringify({error:true,msg:e.message||''});
+                    }).catch(function(e) {
+                        var err = JSON.stringify({error:true,msg:e&&e.message?e.message:''+e});
                         window.__ctwingRecon._queryRaw = err;
                         window.__ctwingRecon._queryStatus = 'query-err';
                         window.__dshResult = err;
                     });
+                } else {
+                    // fallback: no service, use fetch (plain params, may fail)
+                    var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
+                    var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
+                    var url = base + '/webapp-font/admin-api/bpm/service-assistant/querySimBaseInfo?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id);
+                    fetch(url, {headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}})
+                        .then(function(r){return r.text();})
+                        .then(function(body){
+                            window.__ctwingRecon._queryRaw = body;
+                            window.__ctwingRecon._queryStatus = 'query-ok';
+                            window.__dshResult = body;
+                        }).catch(function(e){
+                            var err = JSON.stringify({error:true,msg:e.message||''});
+                            window.__ctwingRecon._queryRaw = err;
+                            window.__ctwingRecon._queryStatus = 'query-err';
+                            window.__dshResult = err;
+                        });
+                }
                 return JSON.stringify({dispatched:true,type:type,id:id});
             },
 
-            // ---- Diagnose card — same pattern ----
-            diagnoseCard: function(iccid) {
+            // ---- Diagnose card — uses SPA service (sbu1 encrypts params) ----
+            diagnoseCard: function(argStr) {
                 window.__ctwingRecon._queryStatus = 'starting';
                 window.__ctwingRecon._diagRaw = null;
                 window.__dshResult = '';
+                var arg = argStr;
+                if (typeof argStr === 'string') {
+                    try { arg = JSON.parse(argStr); } catch(e) { arg = {id: argStr}; }
+                }
+                var iccid = arg && arg.id ? arg.id : arg;
                 var id = iccid;
                 if (id.length === 20 && id.charAt(0) === '8') id = id.substring(0, 19);
                 var type = 'iccid';
                 if (/^1[0-9]{10,12}$/.test(id)) type = 'msisdn';
                 else if (/^\d{15}$/.test(id)) type = 'imsi';
 
-                function doFetch() {
-                    var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
-                    var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
-                    var url = base + '/webapp-font/admin-api/bpm/service-assistant/intelligentDiagnosis?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id);
-                    fetch(url, {headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}})
-                        .then(function(r){return r.text();})
-                        .then(function(body){
-                            var expired = body.trim().startsWith('<!DOCTYPE') ||
-                                          body.trim().startsWith('<html') ||
-                                          (body.indexOf('账号未登录') >= 0) ||
-                                          (body.indexOf('"code":401') >= 0);
-                            if (expired) {
-                                window.__ctwingRecon._queryStatus = 'token-expired';
-                                return;
-                            }
-                            window.__ctwingRecon._diagRaw = body;
-                            window.__dshResult = body;  // ← Kotlin readApiResponses reads this
-                            window.__ctwingRecon._queryStatus = 'diagnose-ok';
-                            try { window['ctwingBridge'].onApiCapture(body); } catch(e){}
-                        }).catch(function(e){
-                            var err = JSON.stringify({error:true,msg:e.message||''});
-                            window.__ctwingRecon._diagRaw = err;
-                            window.__dshResult = err;
-                            window.__ctwingRecon._queryStatus = 'diagnose-err';
-                            try { window['ctwingBridge'].onApiCapture(err); } catch(e2){}
-                        });
+                var svc = window.__ctwingService || __findService();
+                if (svc && typeof svc.intelegenceDiagnose === 'function') {
+                    svc.intelegenceDiagnose({type: type, id: id}).then(function(resp) {
+                        var body = JSON.stringify(resp);
+                        window.__ctwingRecon._diagRaw = body;
+                        window.__dshResult = body;
+                        window.__ctwingRecon._queryStatus = 'diagnose-ok';
+                        try { window['ctwingBridge'].onApiCapture(body); } catch(e){}
+                    }).catch(function(e) {
+                        var err = JSON.stringify({error:true,msg:e&&e.message?e.message:''+e});
+                        window.__ctwingRecon._diagRaw = err;
+                        window.__dshResult = err;
+                        window.__ctwingRecon._queryStatus = 'diagnose-err';
+                        try { window['ctwingBridge'].onApiCapture(err); } catch(e2){}
+                    });
+                } else {
+                    // fallback: no service, use fetch
+                    function doFetch() {
+                        var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
+                        var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
+                        var url = base + '/webapp-font/admin-api/bpm/service-assistant/intelligentDiagnosis?type=' + encodeURIComponent(type) + '&id=' + encodeURIComponent(id);
+                        fetch(url, {headers:{'Authorization':'Bearer '+token,'Content-Type':'application/json'}})
+                            .then(function(r){return r.text();})
+                            .then(function(body){
+                                var expired = body.trim().startsWith('<!DOCTYPE') ||
+                                              body.trim().startsWith('<html') ||
+                                              (body.indexOf('账号未登录') >= 0) ||
+                                              (body.indexOf('"code":401') >= 0);
+                                if (expired) {
+                                    window.__ctwingRecon._queryStatus = 'token-expired';
+                                    return;
+                                }
+                                window.__ctwingRecon._diagRaw = body;
+                                window.__dshResult = body;
+                                window.__ctwingRecon._queryStatus = 'diagnose-ok';
+                                try { window['ctwingBridge'].onApiCapture(body); } catch(e){}
+                            }).catch(function(e){
+                                var err = JSON.stringify({error:true,msg:e.message||''});
+                                window.__ctwingRecon._diagRaw = err;
+                                window.__dshResult = err;
+                                window.__ctwingRecon._queryStatus = 'diagnose-err';
+                                try { window['ctwingBridge'].onApiCapture(err); } catch(e2){}
+                            });
+                    }
+                    doFetch();
                 }
-                doFetch();
-                window.__ctwingRecon._queryStatus = 'diagnose-sent';
                 return JSON.stringify({dispatched:true,type:type,id:id});
             },
 
@@ -397,93 +484,25 @@ object CtwingJsInjector {
             },
 
             // ---- POST operationCommit (for rebind: JKCB) ----
-            // 遍历 Vue 组件树找到 SPA 自己的 service 实例（有 rebindCard 方法），
-            // 直接调用它 → sbu1 自动加密请求体 + 解密响应 + 补全所有头。
-            // 不再走原生 XHR 或 NativeHttp。
+            // 调用 SPA 自己的 rebindCard → sbu1 自动加密+补头+解密。
             operationCommit: function(payloadStr) {
                 window.__ctwingRecon._queryStatus = 'starting';
                 window.__dshResult = '';
-
                 try {
                     var payload = typeof payloadStr === 'string' ? JSON.parse(payloadStr) : payloadStr;
-
-                    // 遍历 Vue 3 组件树，找持有 rebindCard 方法的 service 对象
-                    var rebindFn = null;
-                    try {
-                        var appEl = document.querySelector('#app');
-                        if (appEl && appEl.__vue_app__) {
-                            var root = appEl.__vue_app__._instance;
-                            if (root) {
-                                var visited = new Set();
-                                var queue = [root];
-                                var depth = 0;
-                                while (queue.length > 0 && depth < 30) {
-                                    var comp = queue.shift();
-                                    if (!comp || visited.has(comp)) continue;
-                                    visited.add(comp);
-                                    // 检查 setupState / ctx / proxy 中的对象
-                                    var st = comp.setupState;
-                                    if (st) {
-                                        for (var k in st) {
-                                            var v = st[k];
-                                            if (v && typeof v === 'object' && typeof v.rebindCard === 'function') {
-                                                rebindFn = v.rebindCard.bind(v);
-                                                LOG('found rebindCard in setupState.' + k);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if (!rebindFn && comp.ctx) {
-                                        for (var k2 in comp.ctx) {
-                                            var v2 = comp.ctx[k2];
-                                            if (v2 && typeof v2 === 'object' && typeof v2.rebindCard === 'function') {
-                                                rebindFn = v2.rebindCard.bind(v2);
-                                                LOG('found rebindCard in ctx.' + k2);
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    if (rebindFn) break;
-                                    // enqueue children
-                                    var sub = comp.subTree;
-                                    if (sub) {
-                                        if (sub.component) queue.push(sub.component);
-                                        var children = sub.children || sub.dynamicChildren;
-                                        if (children) {
-                                            for (var ci = 0; ci < children.length; ci++) {
-                                                if (children[ci] && children[ci].component)
-                                                    queue.push(children[ci].component);
-                                            }
-                                        }
-                                    }
-                                    depth++;
-                                }
-                            }
-                        }
-                    } catch(e2) { LOG('component walk err: ' + (e2.message||e2)); }
-
-                    if (rebindFn) {
-                        LOG('calling SPA rebindCard with payload');
-                        var promise = rebindFn(payload);
-                        if (promise && typeof promise.then === 'function') {
-                            promise.then(function(resp) {
-                                var body = JSON.stringify(resp);
-                                window.__dshResult = body;
-                                window.__ctwingRecon._queryStatus = 'operationCommit-ok';
-                                LOG('rebindCard resolved: ' + body.substring(0, 200));
-                            }).catch(function(e) {
-                                window.__dshResult = JSON.stringify({error:true,msg:e&&e.message?e.message:''+e,code:(e&&e.code)||-1});
-                                window.__ctwingRecon._queryStatus = 'operationCommit-err';
-                                LOG('rebindCard rejected: ' + (e&&e.message?e.message:''+e));
-                            });
-                        } else {
-                            // 同步返回，直接写结果
-                            window.__dshResult = JSON.stringify(promise || {});
+                    var svc = window.__ctwingService || __findService();
+                    if (svc && typeof svc.rebindCard === 'function') {
+                        LOG('calling SPA rebindCard');
+                        svc.rebindCard(payload).then(function(resp) {
+                            window.__dshResult = JSON.stringify(resp);
                             window.__ctwingRecon._queryStatus = 'operationCommit-ok';
-                        }
+                        }).catch(function(e) {
+                            window.__dshResult = JSON.stringify({error:true,msg:e&&e.message?e.message:''+e,code:(e&&e.code)||-1});
+                            window.__ctwingRecon._queryStatus = 'operationCommit-err';
+                        });
                     } else {
-                        // 兜底：找不到 rebindCard，退回原生 XHR（可能失败）
-                        LOG('no rebindCard found, fallback XHR');
+                        // 兜底：找不到 service → 原生 XHR（可能 403）
+                        LOG('no rebindCard, fallback XHR');
                         var token = (document.cookie.match(/ACCESS_TOKEN=([^;]+)/)||[])[1] || '';
                         var base = location.origin || 'https://tywlonestop.ctwing.cn:8081';
                         var url = base + '/webapp-font/admin-api/bpm/service-assistant/operationCommit';

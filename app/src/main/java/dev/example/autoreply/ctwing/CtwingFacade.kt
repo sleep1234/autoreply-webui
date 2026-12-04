@@ -436,6 +436,28 @@ object CtwingFacade {
         fireJs("window.__ctwing.operationCommit('$escaped')")
     }
 
+    /**
+     * 通用 JS service 调用：fire + poll __dshResult 直到有结果或超时。
+     * queryCard / diagnoseCard / rebindCard 都走这个统一通道，
+     * sbu1 自动加密参数、解密响应。
+     */
+    suspend fun callServiceAndWait(method: String, argJson: String, timeoutMs: Long = 30_000L): String {
+        acquireWakeLock()
+        val escaped = escapeJs(argJson)
+        fireJs("window.__ctwing.${method}('${escaped}')")
+        
+        var result = "null"
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(1_000L)
+            result = pollDshResult()
+            if (result.length > 20 && result != "null") break
+        }
+        releaseWakeLock()
+        XposedBridge.log("$TAG callService($method) result(${result.length}): ${result.take(300)}")
+        return result
+    }
+
     /** Release wake lock after result is read (called by router when done). */
     fun releaseWakeLock() {
         try {
