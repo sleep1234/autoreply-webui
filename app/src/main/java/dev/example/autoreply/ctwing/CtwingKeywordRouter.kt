@@ -249,10 +249,7 @@ object CtwingKeywordRouter {
         }.toString()
         XposedBridge.log("$TAG operationCommit: $payload")
 
-        // 确保 SPA 已加载（否则 __findService 找不到 rebindCard）
-        CtwingFacade.ensureReady(20_000L)
-
-        // 统一走 SPA service（sbu1 加密 + 解密），不再有 NativeHttp 明文死路
+        // callServiceAndWait 内部有 ensureReady，不在外面再调（避免重复注入）
         var raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
 
         // 401 token 过期：强制重建 OAuth 换新 token，重新提交一次
