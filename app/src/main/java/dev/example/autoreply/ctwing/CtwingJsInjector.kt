@@ -49,10 +49,28 @@ object CtwingJsInjector {
                     if (st) {
                         for (var k in st) {
                             var v = st[k];
-                            if (v && typeof v === 'object' && typeof v.rebindCard === 'function' && typeof v.qureyCardInfo === 'function') {
+                            // 匹配 service 实例：具备 service-55ca0717.js 暴露的任一方法
+                            if (v && typeof v === 'object' &&
+                                (typeof v.rebindCard === 'function' ||
+                                 typeof v.qureyCardInfo === 'function' ||
+                                 typeof v.intelegenceDiagnose === 'function')) {
                                 window.__ctwingService = v;
                                 LOG('found service in setupState.' + k);
                                 return v;
+                            }
+                        }
+                    }
+                    // 也检查 ctx（组件代理对象，可能有 service 挂载）
+                    if (comp.ctx) {
+                        for (var k2 in comp.ctx) {
+                            var v2 = comp.ctx[k2];
+                            if (v2 && typeof v2 === 'object' &&
+                                (typeof v2.rebindCard === 'function' ||
+                                 typeof v2.qureyCardInfo === 'function' ||
+                                 typeof v2.intelegenceDiagnose === 'function')) {
+                                window.__ctwingService = v2;
+                                LOG('found service in ctx.' + k2);
+                                return v2;
                             }
                         }
                     }
