@@ -709,6 +709,16 @@ object CtwingWebViewHook {
                     object : XC_MethodHook() {
                         override fun afterHookedMethod(param: MethodHookParam) {
                             val activity = param.thisObject as? android.app.Activity ?: return
+                            // 静默 OAuth：一旦 CTWing 相关 intent resume，立即推到后台，
+                            // 不让用户在 OAuth 跳转期间看到页面（只看到微信首页）。
+                            val rawUrl = activity.intent?.getStringExtra("rawUrl") ?: ""
+                            val isCtwingOauth = rawUrl.contains("open.weixin.qq.com/connect/oauth2")
+                                || rawUrl.contains("tywl.crm.189.cn")
+                                || rawUrl.contains(CTWING_URL_MARKER)
+                            if (isCtwingOauth) {
+                                activity.moveTaskToBack(true)
+                                log("silent: MMWebViewUI.onResume CTWing → moveTaskToBack immediately")
+                            }
                             // Re-scan EVERY resume: after login navigation the
                             // WebView context changes, so we must re-inject.
                             mainHandler.postDelayed({
@@ -728,6 +738,14 @@ object CtwingWebViewHook {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         val activity = param.thisObject as? android.app.Activity ?: return
+                        val rawUrl = activity.intent?.getStringExtra("rawUrl") ?: ""
+                        val isCtwingOauth = rawUrl.contains("open.weixin.qq.com/connect/oauth2")
+                            || rawUrl.contains("tywl.crm.189.cn")
+                            || rawUrl.contains(CTWING_URL_MARKER)
+                        if (isCtwingOauth) {
+                            activity.moveTaskToBack(true)
+                            log("silent: WebViewUI.onResume CTWing → moveTaskToBack immediately")
+                        }
                         mainHandler.postDelayed({
                             scanActivityViewTree(activity)
                         }, 2000L)
