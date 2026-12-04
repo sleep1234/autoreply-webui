@@ -38,7 +38,11 @@ jobs:
             "platform-tools"
 
       - name: Build debug APK
-        run: java -cp gradle/wrapper/gradle-wrapper.jar org.gradle.wrapper.GradleWrapperMain assembleDebug --no-daemon
+        run: |
+          # 清除本地代理配置（CI 不需要）
+          sed -i '/proxyHost\|proxyPort/d' gradle.properties
+          java -cp gradle/wrapper/gradle-wrapper.jar \
+            org.gradle.wrapper.GradleWrapperMain assembleDebug --no-daemon
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_HOME: /usr/local/lib/android/sdk
