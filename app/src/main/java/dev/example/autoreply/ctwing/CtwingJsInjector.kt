@@ -33,7 +33,12 @@ object CtwingJsInjector {
         //        caches result on window.__ctwingService for all callers.
         // ============================================================
         function __findService() {
-            if (window.__ctwingService) return window.__ctwingService;
+            return __findServiceWith('rebindCard') || __findServiceWith('qureyCardInfo');
+        }
+
+        // 按指定方法名遍历 Vue 组件树，返回持有该方法的 service 对象。
+        // 不缓存（不同操作可能需要 service 实例的不同方法）。
+        function __findServiceWith(methodName) {
             try {
                 var appEl = document.querySelector('#app');
                 if (!appEl || !appEl.__vue_app__) return null;
@@ -49,32 +54,21 @@ object CtwingJsInjector {
                     if (st) {
                         for (var k in st) {
                             var v = st[k];
-                            // 匹配 service 实例：具备 service-55ca0717.js 暴露的任一方法
-                            if (v && typeof v === 'object' &&
-                                (typeof v.rebindCard === 'function' ||
-                                 typeof v.qureyCardInfo === 'function' ||
-                                 typeof v.intelegenceDiagnose === 'function')) {
-                                window.__ctwingService = v;
-                                LOG('found service in setupState.' + k);
+                            if (v && typeof v === 'object' && typeof v[methodName] === 'function') {
+                                LOG('found ' + methodName + ' in setupState.' + k);
                                 return v;
                             }
                         }
                     }
-                    // 也检查 ctx（组件代理对象，可能有 service 挂载）
                     if (comp.ctx) {
                         for (var k2 in comp.ctx) {
                             var v2 = comp.ctx[k2];
-                            if (v2 && typeof v2 === 'object' &&
-                                (typeof v2.rebindCard === 'function' ||
-                                 typeof v2.qureyCardInfo === 'function' ||
-                                 typeof v2.intelegenceDiagnose === 'function')) {
-                                window.__ctwingService = v2;
-                                LOG('found service in ctx.' + k2);
+                            if (v2 && typeof v2 === 'object' && typeof v2[methodName] === 'function') {
+                                LOG('found ' + methodName + ' in ctx.' + k2);
                                 return v2;
                             }
                         }
                     }
-                    // enqueue children
                     var sub = comp.subTree;
                     if (sub) {
                         if (sub.component) queue.push(sub.component);
@@ -87,7 +81,7 @@ object CtwingJsInjector {
                         }
                     }
                 }
-            } catch(e) { LOG('findService err: ' + (e.message||e)); }
+            } catch(e) { LOG('findServiceWith(' + methodName + ') err: ' + (e.message||e)); }
             return null;
         }
 
@@ -383,7 +377,7 @@ object CtwingJsInjector {
                 if (/^1[0-9]{10,12}$/.test(id)) type = 'msisdn';
                 else if (/^\d{15}$/.test(id)) type = 'imsi';
 
-                var svc = window.__ctwingService || __findService();
+                var svc = __findServiceWith('qureyCardInfo');
                 if (svc && typeof svc.qureyCardInfo === 'function') {
                     svc.qureyCardInfo({type: type, id: id}).then(function(resp) {
                         var body = JSON.stringify(resp);
@@ -435,7 +429,7 @@ object CtwingJsInjector {
                 if (/^1[0-9]{10,12}$/.test(id)) type = 'msisdn';
                 else if (/^\d{15}$/.test(id)) type = 'imsi';
 
-                var svc = window.__ctwingService || __findService();
+                var svc = __findServiceWith('intelegenceDiagnose');
                 if (svc && typeof svc.intelegenceDiagnose === 'function') {
                     svc.intelegenceDiagnose({type: type, id: id}).then(function(resp) {
                         var body = JSON.stringify(resp);
