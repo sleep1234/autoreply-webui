@@ -437,11 +437,16 @@ object CtwingFacade {
     }
 
     /**
-     * 通用 JS service 调用：fire + poll __dshResult 直到有结果或超时。
+     * 通用 JS service 调用：先确保 SPA 就绪 → fire → poll __dshResult → 返回。
      * queryCard / diagnoseCard / rebindCard 都走这个统一通道，
      * sbu1 自动加密参数、解密响应。
      */
     suspend fun callServiceAndWait(method: String, argJson: String, timeoutMs: Long = 30_000L): String {
+        // 先确保 SPA 已加载（否则 __findService 找不到任何组件）
+        if (!ensureReady(20_000L)) {
+            XposedBridge.log("$TAG callService($method): SPA not ready, abort")
+            return ""
+        }
         acquireWakeLock()
         val escaped = escapeJs(argJson)
         fireJs("window.__ctwing.${method}('${escaped}')")
