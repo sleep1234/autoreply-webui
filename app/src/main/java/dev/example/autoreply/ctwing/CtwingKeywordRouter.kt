@@ -251,6 +251,9 @@ object CtwingKeywordRouter {
         }.toString()
         XposedBridge.log("$TAG operationCommit: $payload")
 
+        // 确保 SPA 已加载（否则 __findService 找不到 rebindCard）
+        CtwingFacade.ensureReady(20_000L)
+
         // 策略：优先 WebView XHR（原生 CSRF），轮询失败则 fallback NativeHttp
         CtwingFacade.operationCommit(payload)
         var raw: String = "null"
