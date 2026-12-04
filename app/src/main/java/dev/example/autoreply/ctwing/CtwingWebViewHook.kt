@@ -377,7 +377,7 @@ object CtwingWebViewHook {
                         log("HTML readback: ${unquoted.length} chars")
                         if (unquoted.isNotBlank()) {
                             try {
-                                val dir = java.io.File(CtwingIpcBridge.wechatDataDir, "dsh_ctwing_bundles")
+                                val dir = java.io.File(NativeHttp.dataDir, "dsh_ctwing_bundles")
                                 dir.mkdirs()
                                 val file = java.io.File(dir, "page_dump_${System.currentTimeMillis()}.html")
                                 file.writeText(unquoted)
@@ -618,43 +618,6 @@ object CtwingWebViewHook {
      */
     fun onLeaveCtwing() {
         injected = false
-    }
-
-    /**
-     * Start the cross-process IPC poller. Runs on a background thread in the
-     * tools process: polls [CtwingIpcBridge] for requests from the main
-     * process, evaluates the JS, and lets the bridge's onIpcResult/onIpcError
-     * write back the response file (no cross-process memory needed).
-     */
-    fun startIpcPoller() {
-        val webView = targetView ?: return
-        Thread({
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-            log("IPC poller started")
-            while (true) {
-                try {
-                    val req = CtwingIpcBridge.readRequest()
-                    if (req != null) {
-                        val obj = org.json.JSONObject(req)
-                        val script = obj.optString("script","")
-                        val rid = obj.optString("rid","")
-                        if (script.isNotEmpty()) {
-                            CtwingIpcBridge.clearRequest()
-                            log("IPC: executing rid=$rid")
-                            mainHandler.post {
-                                evaluateJsOnUI(webView, """
-(function(){try{var r=$script;if(r&&typeof r.then==='function'){r.then(function(v){window.${CtwingJsInjector.BRIDGE_NAME}.onIpcResult('$rid',typeof v==='string'?v:JSON.stringify(v));}).catch(function(e){window.${CtwingJsInjector.BRIDGE_NAME}.onIpcError('$rid',String(e.message||e));});}else{window.${CtwingJsInjector.BRIDGE_NAME}.onIpcResult('$rid',typeof r==='string'?r:JSON.stringify(r||{}));}}catch(e){window.${CtwingJsInjector.BRIDGE_NAME}.onIpcError('$rid',String(e.message||e));}})();
-""".trimIndent().replace("\n"," "))
-                            }
-                        }
-                    }
-                    Thread.sleep(500)
-                } catch (e: Exception) {
-                    log("IPC poller err: ${e.message}")
-                    Thread.sleep(2000)
-                }
-            }
-        }, "ctwing-ipc").start()
     }
 
     private fun log(msg: String) = XposedBridge.log("$TAG $msg")

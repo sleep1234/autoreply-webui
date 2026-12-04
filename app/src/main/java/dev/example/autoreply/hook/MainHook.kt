@@ -8,15 +8,12 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import dev.example.autoreply.ctwing.CtwingBundleCapture
-import dev.example.autoreply.ctwing.CtwingIpcBridge
 import dev.example.autoreply.ctwing.CtwingKeywordRouter
 import dev.example.autoreply.ctwing.CtwingNetworkHook
 import dev.example.autoreply.ctwing.CtwingWebViewHook
-import dev.example.autoreply.tunnel.TunnelManager
 import dev.example.autoreply.trigger.BufferedMessageTrigger
 import dev.example.autoreply.trigger.MessageTrigger
 import dev.example.autoreply.ui.WhitelistStore
-import dev.example.autoreply.web.WebAdminServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,19 +85,13 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
         }
 
         loadNativeLibrary(lpparam)
-        CtwingIpcBridge.wechatDataDir = lpparam.appInfo.dataDir
 
         // 初始化白名单存储目录（用微信 dataDir，每个实例独立，双开安全）
         WhitelistStore.initWithDataDir(lpparam.appInfo.dataDir)
         XposedBridge.log("[AutoReply] WhitelistStore.init dataDir=${lpparam.appInfo.dataDir}")
 
-        // ---- Web 管理后台 ----
-        WebAdminServer.start(lpparam.appInfo.dataDir, 60080)
-        XposedBridge.log("[AutoReply] WebAdmin server started on port 60080")
-
-        // ---- 内网穿透隧道（纯 Socket 反向 TCP，SOCKS-free） ----
-        TunnelManager.init(lpparam.appInfo.dataDir)
-        XposedBridge.log("[AutoReply] TunnelManager init done")
+        // 设置数据目录（NativeHttp 缓存 token 等用到）
+        dev.example.autoreply.ctwing.NativeHttp.dataDir = lpparam.appInfo.dataDir
 
         // ---- WeChat message capture + send ----
         val hook = WeChatHook(lpparam.classLoader)

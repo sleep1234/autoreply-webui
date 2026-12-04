@@ -72,7 +72,7 @@ object CtwingKeywordRouter {
 
                 // 真实验证 token：用 basicInfo 探活（最轻量接口）
                 val token = NativeHttp.cachedToken
-                val selfCheckCard = dev.example.autoreply.tunnel.TunnelConfig.current().selfCheckCard
+                val selfCheckCard = CtwingFacade.selfCheckCard
                 val idType = inferType(selfCheckCard)
                 val tokenValid = if (token.isNullOrBlank()) {
                     false
@@ -223,9 +223,8 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * 重绑核心逻辑（窗口和 Web 共用）：
-     * 幂等 → pullTokenOrRebuild → payload → WebView XHR 轮询 → fallback NativeHttp → 401 重建重试 → 解析。
-     * 返回结果文案（不含卡号标签，由调用方拼）。
+     * 重绑核心逻辑：幂等 → pullToken → ensureReady → submit → 解析。
+     * 统一走 SPA service（sbu1 加密），不再有 NativeHttp 明文死路。
      */
     internal suspend fun executeRebind(iccid: String): String {
         // 幂等：30s 内同一卡号不重复提交
@@ -235,7 +234,6 @@ object CtwingKeywordRouter {
             return "⏳ $iccid 已提交重绑，请勿重复操作（${(REBIND_IDEMPOTENT_WINDOW_MS - (now - lastTs)) / 1000}s 后可重试）"
         }
         CtwingFacade.pullTokenOrRebuild()
-        val token = NativeHttp.cachedToken ?: ""
         val idType = inferType(iccid)
         val payload = org.json.JSONObject().apply {
             put("type", idType)
@@ -254,45 +252,16 @@ object CtwingKeywordRouter {
         // 确保 SPA 已加载（否则 __findService 找不到 rebindCard）
         CtwingFacade.ensureReady(20_000L)
 
-        // 策略：优先 WebView XHR（原生 CSRF），轮询失败则 fallback NativeHttp
-        CtwingFacade.operationCommit(payload)
-        var raw: String = "null"
-        var webViewOk = false
-        for (round in 1..6) {
-            kotlinx.coroutines.delay(1_000L)
-            raw = CtwingFacade.pollDshResult()
-            if (raw.contains("operationCommit-ok") || raw.contains("operationCommit-err")) {
-                webViewOk = true; break
-            }
-            if (raw.length > 20 && raw != "null") { webViewOk = true; break }
-        }
-        // WebView XHR 回调未触发（双开/X5 后台常见），fallback NativeHttp
-        if (!webViewOk) {
-            XposedBridge.log("$TAG rebind: WebView XHR stalled, fallback NativeHttp")
-            raw = withContext(Dispatchers.IO) {
-                runCatching { NativeHttp.operationCommit(token, payload) }
-                    .getOrElse { e ->
-                        XposedBridge.log("$TAG rebind NativeHttp failed: ${e.message}")
-                        """{"code":-1,"msg":"${e.message}"}"""
-                    }
-            }
-        }
-        CtwingFacade.releaseWakeLock()
+        // 统一走 SPA service（sbu1 加密 + 解密），不再有 NativeHttp 明文死路
+        var raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
 
         // 401 token 过期：强制重建 OAuth 换新 token，重新提交一次
         if (raw.contains("\"code\":401")) {
             XposedBridge.log("$TAG rebind: 401, force rebuild + retry")
-            recentRebind.remove(iccid)  // 清除幂等，允许重试
+            recentRebind.remove(iccid)
             CtwingFacade.forceRebuild(40_000L)
             CtwingFacade.pullToken()
-            val newToken = NativeHttp.cachedToken ?: ""
-            raw = withContext(Dispatchers.IO) {
-                runCatching { NativeHttp.operationCommit(newToken, payload) }
-                    .getOrElse { e ->
-                        XposedBridge.log("$TAG rebind retry failed: ${e.message}")
-                        """{"code":-1,"msg":"${e.message}"}"""
-                    }
-            }
+            raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
         }
 
         XposedBridge.log("$TAG rebind raw(${raw.length}): ${raw.take(600)}")

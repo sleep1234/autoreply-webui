@@ -157,30 +157,6 @@ class CtwingJsBridge {
         XposedBridge.log("$TAG [api-capture] len=${fullBody.length} preview=$preview")
     }
 
-    /**
-     * IPC response channel — writes the JS result directly to the IPC
-     * response file so the main process can read it. Used by the tools-
-     * process poller when the WebView lives in another process.
-     */
-    @JavascriptInterface
-    fun onIpcResult(rid: String, result: String) {
-        dlog("onIpcResult rid=$rid len=${result.length}")
-        val respJson = buildString {
-            append("{\"rid\":\"$rid\",\"ts\":${System.currentTimeMillis()}")
-            append(",\"ok\":true,\"result\":")
-            append(org.json.JSONObject.quote(result))
-            append("}")
-        }
-        CtwingIpcBridge.postResponse(respJson)
-    }
-
-    @JavascriptInterface
-    fun onIpcError(rid: String, error: String) {
-        dlog("onIpcError rid=$rid error=$error")
-        val errJson = "{\"rid\":\"$rid\",\"ts\":${System.currentTimeMillis()},\"ok\":false,\"error\":\"${error.replace("\"","\\\"")}\"}"
-        CtwingIpcBridge.postResponse(errJson)
-    }
-
     // ------------------------------------------------------------------
     //  Page lifecycle
     // ------------------------------------------------------------------
@@ -202,7 +178,7 @@ class CtwingJsBridge {
     fun onDumpHtml(pageName: String, html: String) {
         dlog("onDumpHtml page=$pageName html_len=${html.length}")
         try {
-            val baseDir: java.io.File = CtwingIpcBridge.wechatDataDir?.let {
+            val baseDir: java.io.File = dev.example.autoreply.ctwing.NativeHttp.dataDir?.let {
                 java.io.File(it, "dsh_ctwing_bundles")
             } ?: java.io.File(android.os.Environment.getExternalStorageDirectory(), "dsh_ctwing_bundles")
             baseDir.mkdirs()
@@ -219,7 +195,7 @@ class CtwingJsBridge {
     fun onScriptUrls(urlsJson: String) {
         dlog("onScriptUrls len=${urlsJson.length}")
         try {
-            val baseDir: java.io.File = CtwingIpcBridge.wechatDataDir?.let {
+            val baseDir: java.io.File = dev.example.autoreply.ctwing.NativeHttp.dataDir?.let {
                 java.io.File(it, "dsh_ctwing_bundles")
             } ?: java.io.File(android.os.Environment.getExternalStorageDirectory(), "dsh_ctwing_bundles")
             baseDir.mkdirs()

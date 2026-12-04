@@ -8,9 +8,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * 原生 HTTP 直连 CTWing API，使用 CtwingCrypto 处理加解密。
- *
- * 完全绕开 WebView/X5/sbu1，可以在锁屏 / 后台 / 无 Activity 环境下直接调用。
+ * 原生 HTTP 直连 CTWing API（查询/诊断 GET 请求）。
+ * 新路径已切换到 SPA service（sbu1 加密），此文件仅保留 GET 方法作为兜底。
  */
 object NativeHttp {
 
@@ -43,11 +42,6 @@ object NativeHttp {
     fun basicInfo(token: String, type: String, id: String): String {
         val query = "type=$type&id=$id&isFromWeb=true&userId=199"
         return httpGet("$API_BASE/basicInfo?$query", token)
-    }
-
-    /** POST 机卡重绑：operationCommit，body 为 JSON。 */
-    fun operationCommit(token: String, bodyJson: String): String {
-        return httpPost("$API_BASE/operationCommit", bodyJson, token)
     }
 
     // ---- HTTP 核心 ----
@@ -97,51 +91,6 @@ object NativeHttp {
         }
     }
 
-    private fun httpPost(urlStr: String, bodyJson: String, token: String): String {
-        var conn: HttpURLConnection? = null
-        try {
-            val url = URL(urlStr)
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 30_000
-                readTimeout = 60_000
-                // 同 httpGet：禁用自动重定向，避免 token 失效时的 302 死循环
-                instanceFollowRedirects = false
-                for ((k, v) in COMMON_HEADERS) setRequestProperty(k, v)
-                setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Content-Type", "application/json;charset=UTF-8")
-                cachedCookie?.let { setRequestProperty("Cookie", it) }
-                setRequestProperty("Origin", "https://tywlonestop.ctwing.cn:8081")
-                setRequestProperty("Referer", "https://tywlonestop.ctwing.cn:8081/web-apps/")
-            }
-            OutputStreamWriter(conn.outputStream).use { it.write(bodyJson) }
-            val code = conn.responseCode
-            if (code == 401) {
-                XposedBridge.log("$TAG POST $urlStr → 401 (token expired)")
-                return """{"code":401,"msg":"token expired"}"""
-            }
-            if (code in 300..399) {
-                val location = conn.getHeaderField("Location") ?: "(none)"
-                XposedBridge.log("$TAG POST $urlStr → $code redirect → $location")
-                return """{"code":$code,"msg":"redirect to $location"}"""
-            }
-            val body = try {
-                conn.inputStream.bufferedReader().readText()
-            } catch (e: Exception) {
-                // 非 2xx 时 inputStream 抛异常，从 errorStream 读
-                conn.errorStream?.bufferedReader()?.readText() ?: ""
-            }
-            XposedBridge.log("$TAG POST $urlStr → $code (${body.length}B) head: ${body.take(300)}")
-            return body
-        } catch (e: Exception) {
-            XposedBridge.log("$TAG POST $urlStr FAILED: ${e.message}")
-            throw e
-        } finally {
-            conn?.disconnect()
-        }
-    }
-
     // ---- Token / Bond 管理 ----
 
     /** 缓存的完整 cookie 串（pullToken 时从 WebView 读取，供原生请求附带）。 */
@@ -151,6 +100,10 @@ object NativeHttp {
     /** 缓存的 bond 值（从 cookie 或首次 HTTP 响应提取）。 */
     @Volatile
     var cachedBond: String? = null
+
+    /** WeChat dataDir，由 MainHook 初始化时设置。 */
+    @Volatile
+    var dataDir: String? = null
 
     /** 缓存的 ACCESS_TOKEN（内存 + 磁盘双份）。 */
     @Volatile
@@ -163,7 +116,7 @@ object NativeHttp {
     // ---- Token 持久化 ----
 
     private fun tokenFile(): java.io.File? {
-        val dir = CtwingIpcBridge.wechatDataDir ?: return null
+        val dir = dataDir ?: return null
         return java.io.File(dir, "dsh_ctwing_bundles/ctwing_token.json")
     }
 

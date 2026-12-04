@@ -40,75 +40,21 @@ object CtwingFacade {
     @Volatile
     private var lastTokenPullAt = 0L
     private const val TOKEN_CACHE_TTL_MS = 10 * 60 * 1000L  // 10 minutes
+    private const val DEFAULT_SELF_CHECK_CARD = "8986032548200686692"
+
+    /** 自检/续期验证用的测试卡号（ICCID）。可运行时修改。 */
+    @Volatile
+    var selfCheckCard: String = DEFAULT_SELF_CHECK_CARD
 
     // ------------------------------------------------------------------
-    //  callJs — dispatches via local WebView or IPC
+    //  callJs — local WebView only
     // ------------------------------------------------------------------
 
-    private suspend fun callJsLocal(script: String): String {
+    private suspend fun callJs(script: String): String {
         val wv = CtwingWebViewHook.currentWebView()
             ?: throw IllegalStateException("WebView reference lost")
         return CtwingWebViewHook.evaluateJsForResult(wv, script, TIMEOUT_MS)
             ?: throw RuntimeException("CTWing API call timed out after ${TIMEOUT_MS}ms")
-    }
-
-    private suspend fun callJs(script: String): String {
-        if (CtwingWebViewHook.isInjected()) {
-            return callJsLocal(script)
-        }
-        val dir = CtwingIpcBridge.wechatDataDir
-        if (dir == null) throw IllegalStateException("IPC data dir not set")
-        return callJsIpc(script)
-    }
-
-    // ----------------------------------------------------------------
-    //  IPC path (WebView in another process)
-    // ----------------------------------------------------------------
-
-    private suspend fun callJsIpc(script: String): String {
-        val rid = "r${ridGen.incrementAndGet()}"
-        val deferred = kotlinx.coroutines.CompletableDeferred<String>()
-        CtwingJsBridge.pendingRequests[rid] = deferred
-
-        val reqJson = buildString {
-            append("{\"rid\":\"$rid\",\"ts\":${System.currentTimeMillis()},\"script\":")
-            append(org.json.JSONObject.quote(script))
-            append("}")
-        }
-
-        if (!CtwingIpcBridge.postRequest(reqJson)) {
-            CtwingJsBridge.pendingRequests.remove(rid)
-            throw IllegalStateException("IPC write failed")
-        }
-
-        XposedBridge.log("$TAG [IPC-REQ] rid=$rid script_preview=${script.take(80)}")
-
-        // Poll response file for up to TIMEOUT_MS
-        val deadline = System.currentTimeMillis() + TIMEOUT_MS
-        while (System.currentTimeMillis() < deadline) {
-            val resp = CtwingIpcBridge.readResponse()
-            if (resp != null) {
-                val obj = org.json.JSONObject(resp)
-                val respRid = obj.optString("rid", "")
-                if (respRid == rid) {
-                    CtwingIpcBridge.clearResponse()
-                    CtwingJsBridge.pendingRequests.remove(rid)
-                    val ok = obj.optBoolean("ok", false)
-                    if (ok) {
-                        val result = obj.optString("result", "")
-                        XposedBridge.log("$TAG [IPC-RESP] rid=$rid OK len=${result.length}")
-                        return result
-                    } else {
-                        val error = obj.optString("error", "unknown")
-                        throw RuntimeException("CTWing IPC error: $error")
-                    }
-                }
-            }
-            kotlinx.coroutines.delay(200L)
-        }
-
-        CtwingJsBridge.pendingRequests.remove(rid)
-        throw RuntimeException("CTWing IPC timed out after ${TIMEOUT_MS}ms")
     }
 
     // ------------------------------------------------------------------
