@@ -263,6 +263,8 @@ object CtwingKeywordRouter {
         // WebView XHR 回调未触发（双开/X5 后台常见），fallback NativeHttp
         if (!webViewOk) {
             XposedBridge.log("$TAG rebind: WebView XHR stalled, fallback NativeHttp")
+            // 同步 CookieManager 的全部 Cookie（含 HttpOnly）到 NativeHttp
+            CtwingFacade.syncCookieFromManager()
             raw = withContext(Dispatchers.IO) {
                 runCatching { NativeHttp.operationCommit(token, payload) }
                     .getOrElse { e ->

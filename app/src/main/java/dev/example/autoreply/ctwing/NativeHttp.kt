@@ -22,7 +22,10 @@ object NativeHttp {
     // 通用请求头
     private val COMMON_HEADERS = mapOf(
         "Accept" to "application/json, text/plain, */*",
-        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; WeChat) AppleWebKit/537.36"
+        "User-Agent" to "Mozilla/5.0 (Linux; Android 15; WeChat) AppleWebKit/537.36",
+        "Sec-Fetch-Site" to "same-origin",
+        "Sec-Fetch-Mode" to "cors",
+        "Sec-Fetch-Dest" to "empty",
     )
 
     // ---- 核心方法 ----

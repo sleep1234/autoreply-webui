@@ -436,6 +436,57 @@ object CtwingFacade {
         fireJs("window.__ctwing.operationCommit('$escaped')")
     }
 
+    /**
+     * 从 CookieManager 读取该域名的全部 Cookie（含 HttpOnly），
+     * 合并到 NativeHttp.cachedCookie。document.cookie 拿不到 HttpOnly，
+     * 但 CTWing 的 CSRF 校验需要完整的会话 Cookie。
+     */
+    fun syncCookieFromManager() {
+        val url = "https://tywlonestop.ctwing.cn:8081"
+        val parts = mutableListOf<String>()
+
+        // 1. 系统 CookieManager（可能 X5 会同步到系统层）
+        try {
+            val cm = android.webkit.CookieManager.getInstance()
+            // 强制刷盘 → 内存同步
+            runCatching { cm.flush() }
+            val sys = cm.getCookie(url)
+            if (!sys.isNullOrBlank()) {
+                parts.add(sys)
+                XposedBridge.log("$TAG cookie: system CookieManager → ${sys.take(120)}")
+            }
+        } catch (e: Exception) {
+            XposedBridge.log("$TAG cookie: system CookieManager err ${e.message}")
+        }
+
+        // 2. X5 / XWeb 自己的 CookieManager（反射尝试）
+        for (clsName in listOf("com.tencent.smtt.sdk.CookieManager", "com.tencent.xweb.CookieManager")) {
+            try {
+                val cls = Class.forName(clsName)
+                val instance = cls.getMethod("getInstance").invoke(null)
+                val x5 = cls.getMethod("getCookie", String::class.java).invoke(instance, url) as? String
+                if (!x5.isNullOrBlank()) {
+                    parts.add(x5)
+                    XposedBridge.log("$TAG cookie: $clsName → ${x5.take(120)}")
+                }
+            } catch (_: Exception) { /* try next */ }
+        }
+
+        // 3. 兜底：已有的 document.cookie（pullToken 时读到的那份）
+        val existing = NativeHttp.cachedCookie
+        if (!existing.isNullOrBlank() && parts.none { it.contains("ACCESS_TOKEN") }) {
+            parts.add(0, existing)
+        }
+
+        val merged = parts.joinToString("; ")
+        if (merged.isNotBlank()) {
+            NativeHttp.cachedCookie = merged
+            XposedBridge.log("$TAG cookie merged (${merged.length} chars): ${merged.take(200)}")
+        } else {
+            XposedBridge.log("$TAG cookie: ALL sources empty — NativeHttp may get 403")
+        }
+    }
+
     /** Release wake lock after result is read (called by router when done). */
     fun releaseWakeLock() {
         try {
