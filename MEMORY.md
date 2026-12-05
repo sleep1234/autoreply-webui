@@ -1,6 +1,9 @@
 # 天翼物联一站式服务工具 — 开发复盘与经验总结
 
-> 2026-09-30 | 全会话复盘（多轮对话合并，含 Web 后台 + 内网穿透 + 死代码清理）
+> 2026-09-30 原始记录 | 2026-12-05 更新：sbu1 加密通道已全面替换 NativeHttp 明文方案
+>
+> ⚠️ 下方历史记录中，条目 1/7/18 涉及的 NativeHttp/XHR 分支已废弃。
+> 当前所有 CTWing 操作统一走 SPA service（sbu1 加密），详见 FIX_REBIND_403.md。
 
 ---
 
@@ -8,7 +11,7 @@
 
 | # | 问题 | 根因 | 修复 |
 |---|------|------|------|
-| 1 | 诊断/重绑返回空或超时 | 同步 XHR 在 X5 内核被禁用（status:0） | NativeHttp GET + WebView XHR POST 分流 |
+| 1 | ~~诊断/重绑返回空或超时~~ | ~~同步 XHR 在 X5 内核被禁用（status:0）~~ | → 已升级为 sbu1 service 调用（2026-12-05） |
 | 2 | 并发查询/重绑数据串扰 | CtwingJsBridge.lastApiResponse 全局单例 | webViewMutex 串行化 |
 | 3 | H5 抢前台影响微信使用 | MMWebViewUI 默认进入前台任务栈 | 方案A：NEW_DOCUMENT+MULTIPLE_TASK + moveTaskToBack |
 | 4 | 自建 WebView 绕开微信 | pinus.sdk.WebView 冷启动 NPE | 验证不可行，写入 SELF_CREATE_WEBVIEW_RESEARCH.md |
@@ -35,25 +38,17 @@
 | 25 | **401 token 过期无自动刷新** | pullTokenOrRebuild 只在 WebView null 时重建，token 在旧不过期不走重建 | 查询/诊断收到 401 → forceRebuild 走完整 OAuth → 自动重试 |
 | 26 | **查询/诊断无命令空格的容错** | startsWith 要求精确格式 | contains 匹配 + 支持号码/命令词任意位置 |
 | 27 | **状态自检只是字符串判空** | 有 token 就报"正常"，实际可能已过期 | basicInfo 真实验证 + 过期自动续期 |
-| 28 | **查询/诊断/重绑 401 重试重复** | 三处各写一遍 forceRebuild 重试 | 提取 nativeGetWithRetry 通用函数（查询/诊断），重绑单独处理 |
+| 28 | ~~查询/诊断/重绑 401 重试重复~~ | ~~三处各写一遍 forceRebuild 重试~~ | → 已升级为 callServiceAndWait 统一处理（2026-12-05） |
 | 29 | **NativeHttp 自动重定向死循环** | token 为空时 CTWing 302→登录页→302，21 次后抛 Too many follow-up | instanceFollowRedirects=false，手动处理 401/3xx |
 | 30 | **forceRebuild 不换 token** | rebuildAndWait 二次检查跳过 OAuth，token 永远不变 | forceRebuild 改为 reloadOAuthOnPool，对现有 WebView 重走 OAuth 换新 token |
 | 31 | **死代码堆积** | formatRebind/awaitDeferred/queryBasicInfo/parseBindInfo/BindInfo 无调用 | 删除 ~80 行 |
 | 32 | **forceRebuild 递归风险** | reloadOAuthOnPool 内部 null 时调 forceRebuild，WebView 引用源不一致可致死循环 | 统一用 findForHost 判据，fallback 改为 rebuildAndWait 断环 |
 | 33 | **续期/状态不回显 token** | 只显示"成功"/"正常"，无法验证 token 真的变了 | 回显完整 token + 新旧对比 |
-| 34 | **无热更新拦截可观测性** | TinkerGuard 只打 log，面板看不到 | 拦截留痕记录 + 状态面板展示 |
-| 35 | **缺服务状态面板** | 状态只能靠聊天命令查看 | 微信"+"菜单新增「服务状态」入口，含真实验证+一键续期+热更新拦截卡片 |
-| 36 | **网页端自造重绑逻辑 403** | WebAdmin 复制了一份重绑，与窗口行为不一致 | 提取 executeRebind 共用函数，网页/窗口都调它 |
-| 37 | **网页端 NativeHttp 跑主线程** | Web 处理器包了 withContext(Main)，网络请求触发 NetworkOnMainThread | 网络请求走 IO，仅 loadUrl 切主线程 |
-| 38 | **网页端续期多 42s 轮询** | 自加 repeat(12){delay(3500)} 等待 token 变化 | 删掉轮询，与窗口一致：forceRebuild + pullToken 直接返回 |
-| 39 | **网页端查询/诊断缺统一锁** | 未用 webViewMutex，可能和窗口并发操作 WebView | 四操作全部共用 webViewMutex（网页/窗口统一队列） |
-| 40 | **网页端 forceRebuild 杀 H5** | 误改成 rebuildAndWait(force=true) 完整重建 | 恢复 reloadOAuthOnPool（对现有 WebView 重走 OAuth，不杀 H5） |
-| 41 | **网页响应 Content-Length 错乱** | toByteArray() 用系统 charset(GBK) vs BufferedWriter UTF-8 | 统一 UTF-8 + raw OutputStream.write(byte[]) + shutdownOutput |
-| 42 | **网页 ERR_CONNECTION_ABORTED** | BufferedWriter + socket.close() 先发 RST | raw OutputStream + shutdownOutput(FIN) + 200ms 延迟 close |
-| 43 | **死代码堆积（第二轮）** | AutoReplyEngine/OpenAiClient/MediaHandler/SettingsActivity 无调用者 + 调试命令残留 | 删除四文件 + 调试命令（uiDump/discover/recon/reconReport/credential/capture）+ CtwingFacade 七方法 + dump() |
-| 44 | **WebAdmin 自检 401 不重试** | selfCheck 直接调 NativeHttp，未走 nativeGetWithRetry | selfCheck 改用 nativeGetWithRetry 自动 401→forceRebuild→重试 |
-| 45 | **内网穿透替代 frpc** | frpc 16MB Go 二进制 + SELinux exec 拦截 error=13 | 自研纯 Socket TCP 反向隧道（TunnelClient/TunnelManager/TunnelConfig） |
-| 46 | **自检测试卡号分散硬编码** | 三处（Web selfCheck/StatusScreen/聊天 status）各写死测试卡号 | TunnelConfig.selfCheckCard 统一配置（默认 8986032548200686692） |
+| 34-46 | ~~Web 后台 + 内网穿透 + 状态面板相关历史问题~~ | ~~WebAdmin 复制重绑/自检 401/frpc 拦截/隧道协议等~~ | → 相关模块已全部删除（2026-12-05），历史详见 git log |
+
+> 条目 34-46 原记录 Web 管理后台（WebAdminServer）、内网穿透（tunnel/）、
+> 服务状态面板（StatusScreen）开发过程中遇到的问题。这些模块已删除，
+> 对应问题不再存在，此处仅保留编号占位。
 
 ---
 
@@ -170,19 +165,19 @@ JEP：**所有需要登录态的 NativeHttp GET 请求，必须先确保 token �
 token 为空时 CTWing 返回 302 → 登录页 → 302 … 死循环 21 次后抛 `Too many follow-up requests: 21`。
 修复：`instanceFollowRedirects=false`，手动判断 401/3xx 返回结构化错误。
 
-### 2.13 网页端与窗口端必须共用同一套业务函数
+### 2.13 业务逻辑唯一实现原则
 
-WebAdmin 是纯 HTTP 壳，**不得**复制任何 CTWing 业务逻辑。原则：
+~~WebAdmin 是纯 HTTP 壳，不得复制 CTWing 业务逻辑~~（WebAdmin 已删除）。
+当前唯一实现原则：
 
-| 操作 | 唯一实现 | 网页/窗口 |
-|------|---------|-----------|
-| 查询 | `nativeGetWithRetry` + `extractQueryError` + `extractBestResponse` + `formatCardInfo` | 都调这一套 |
-| 诊断 | `nativeGetWithRetry` + `extractQueryError` + `extractBestResponse` + `formatDiagnosis` | 都调这一套 |
-| 重绑 | `executeRebind(iccid)` | 都调这一个 |
-| 续期 | `forceRebuild` + `pullToken` | 都调这一套 |
+| 操作 | 唯一实现 |
+|------|---------|
+| 查询 | `callServiceAndWait("queryCard")` + `formatCardInfo` |
+| 诊断 | `callServiceAndWait("diagnoseCard")` + `formatDiagnosis` |
+| 重绑 | `callServiceAndWait("operationCommit")` |
+| 续期 | `forceRebuild` + `pullToken` |
 
-WebAdmin 只保留 HTTP 基础设施（parseQuery/err/ok/sha256/auth/login/handle/route）。
-**统一队列**：`webViewMutex` 是网页端+窗口端共用的全局互斥锁，四操作全部 `withLock` 串行。
+**统一队列**：`webViewMutex` 全局互斥锁，所有操作 `withLock` 串行。
 
 ### 2.14 网络请求线程模型
 
@@ -261,25 +256,28 @@ rebuildAndWait:
 
 | 文件 | 改动 |
 |------|------|
-| `MainHook.kt` | 白名单逻辑反转（空=不回复）+ 引擎启动 + WebAdmin + TunnelManager |
+| `MainHook.kt` | 白名单逻辑反转（空=不回复）+ 引擎启动（WebAdmin/Tunnel 已删） |
 | `WhitelistStore.kt` | 存储路径改微信 dataDir + 双开兼容 + 死代码 initForUi 已删 |
 | `WhitelistScreen.kt` | 仅微信进程弹窗模式（独立 SettingsActivity 分支已删） |
-| `CtwingKeywordRouter.kt` | 补 pullToken + nativeGetWithRetry + executeRebind + 死代码已删 |
-| `CtwingFacade.kt` | pullToken 缓存 TTL + forceRebuild + 死代码已删（7 个调试方法 + dump） |
-| `NativeHttp.kt` | 30/60s 超时 + instanceFollowRedirects=false + errorStream 兜底 |
-| `CtwingWebViewHook.kt` | 预初始化 + findForHost + 超时释放 |
+| `CtwingKeywordRouter.kt` | callServiceAndWait + sbu1 加密（nativeGetWithRetry/executeRebind 已删） |
+| `CtwingFacade.kt` | pullToken 缓存 TTL + callServiceAndWait + ensureReady（IPC 已删） |
+| `NativeHttp.kt` | GET 兜底 + instanceFollowRedirects=false（operationCommit/httpPost 已删） |
+| `CtwingWebViewHook.kt` | 预初始化 + findForHost + 静默 moveTaskToBack（IPC poller 已删） |
+| `CtwingJsInjector.kt` | Vue 组件树遍历 + SPA service 调用（discoverVueService 已删） |
 | `TokenKeepAlive.kt` | 30s tick + 30min 刷新 + 启动延迟 15s |
-| `WebAdminServer.kt`（新增） | 内置 HTTP Server 端口 60080（约 900 行） |
-| `AccountStore.kt`（新增） | 账号 CRUD (SHA-256) |
-| `AgnesAiClient.kt`（新增） | AI OCR ICCID 识别 |
-| `TunnelClient.kt`（新增） | 自研 TCP 反向隧道客户端 |
-| `TunnelManager.kt`（新增） | 隧道生命周期管理 |
-| `TunnelConfig.kt`（新增） | 隧道 JSON 配置（含 selfCheckCard） |
-| `StatusScreen.kt` | 服务状态面板（真实验证+一键续期+TinkerGuard） |
-| `TunnelScreen.kt` | 内网穿透配置 + 自检测试卡号输入 |
-| `TunnelLauncher.kt`（新增） | 穿透启动入口 |
 | `AndroidManifest.xml` | 模块更名/去桌面图标/静态scope/删SettingsActivity声明 |
 | `arrays.xml`（新增） | 静态作用域声明 |
+| `WebAdminServer.kt` | **已删除**（Web 后台，900 行） |
+| `AccountStore.kt` | **已删除** |
+| `AgnesAiClient.kt` | **已删除** |
+| `TunnelClient.kt` | **已删除**（内网穿透） |
+| `TunnelManager.kt` | **已删除** |
+| `TunnelConfig.kt` | **已删除** |
+| `StatusScreen.kt` | **已删除** |
+| `TunnelScreen.kt` | **已删除** |
+| `TunnelLauncher.kt` | **已删除** |
+| `CtwingCrypto.kt` | **已删除**（信封加密，与 sbu1 格式不符） |
+| `CtwingIpcBridge.kt` | **已删除**（跨进程 IPC，从未启用） |
 | `AutoReplyEngine.kt` | **已删除**（死代码） |
 | `OpenAiClient.kt` | **已删除**（死代码） |
 | `MediaHandler.kt` | **已删除**（死代码） |
@@ -289,82 +287,65 @@ rebuildAndWait:
 
 ## 六、安全修改区域
 
-**可以安全修改**：`CtwingKeywordRouter.kt` 格式化/文案、`MainHook.kt` 欢迎回复、`AndroidManifest.xml` 元信息、`WebAdminServer.kt` 前端 HTML
+**可以安全修改**：`CtwingKeywordRouter.kt` 格式化/文案、`MainHook.kt` 欢迎回复、`AndroidManifest.xml` 元信息
 
-**需要谨慎**：`CtwingFacade.kt` pullToken/forceRebuild/rebuildH5、`CtwingWebViewHook.kt` WebView 定位、`WebViewPool.kt` overlay 创建、`NativeHttp.kt` HTTP 请求、`AtMentionHook.kt` DexKit 解析与 atuserlist 注入、`TokenKeepAlive.kt` 保活循环、`tunnel/*` 隧道协议
+**需要谨慎**：`CtwingFacade.kt` pullToken/callServiceAndWait/ensureReady、`CtwingWebViewHook.kt` WebView 定位、`WebViewPool.kt` overlay 创建、`CtwingJsInjector.kt` service 遍历、`AtMentionHook.kt` DexKit 解析与 atuserlist 注入、`TokenKeepAlive.kt` 保活循环
 
 ---
 
-## 七、当前功能全景与运行逻辑（2026-09-29 版）
+## 七、当前功能全景与运行逻辑（2026-12-05 版）
 
 ### 7.1 功能清单
 
 | 功能 | 状态 |
 |------|------|
-| 查询（ICCID/接入号） | ✅ NativeHttp GET，401/空 token 自动重建 OAuth 重试 |
-| 诊断（ICCID/接入号） | ✅ NativeHttp GET，401/空 token 自动重建 OAuth 重试 |
-| 重绑（ICCID/接入号/IMSI） | ✅ WebView XHR + NativeHttp fallback，30s 幂等防重复 |
+| 查询（ICCID/接入号） | ✅ SPA service `qureyCardInfo`（sbu1 加密 GET） |
+| 诊断（ICCID/接入号） | ✅ SPA service `intelegenceDiagnose`（sbu1 加密 GET） |
+| 重绑（ICCID/接入号/IMSI） | ✅ SPA service `rebindCard`（sbu1 加密 POST），30s 幂等 |
 | 群聊 @ 发起者（真实通知） | ✅ AtMentionHook 注入 atuserlist |
 | 重绑回显卡号 | ✅ 结果末尾追加类型标签+号码 |
-| 命令容错 | ✅ contains 匹配 + 号码/命令词任意位置 + "解绑"别名 |
-| 重绑失败分类 | ✅ 永久业务错误保留幂等（不刷），临时/网络错误允许重试 |
-| 状态自检（聊天命令） | ✅ basicInfo 真实验证 token + 过期自动强制续期 + 回显 token |
-| 续期命令 | ✅ forceRebuild 强制走 OAuth 换新 token + 新旧 token 对比 |
-| 定时自动续期 | ✅ TokenKeepAlive 每 25 分钟（onResume/重建/basicInfo 三级） |
-| **服务状态面板** | ✅ 微信"+"菜单入口：真实验证 + token 展示 + 一键续期 + 热更新拦截卡片 |
-| 热更新拦截 | ✅ TinkerGuard 三层 + 拦截留痕可观测 |
-| **Web 管理后台** | ✅ 端口 60080，内置 HTTP Server（零依赖 ServerSocket + 密码登录 + 5min session） |
+| 命令容错 | ✅ contains 匹配 + "解绑"别名 |
+| 重绑失败分类 | ✅ 永久业务错误保留幂等，临时错误允许重试 |
+| 状态自检（聊天命令） | ✅ basicInfo 真实验证 token |
+| 续期命令 | ✅ forceRebuild 强制 OAuth 换新 token |
+| 定时自动续期 | ✅ TokenKeepAlive 30s tick + 30min 刷新 |
+| 热更新拦截 | ✅ TinkerGuard 三层 + 拦截留痕 |
 | 白名单 | ✅ 空=不回复，非空=只回复列表内 |
-| 后台静默 | ✅ NEW_DOCUMENT+MULTIPLE_TASK + moveTaskToBack |
-| WebView 被杀自动恢复 | ✅ pullTokenOrRebuild + fireJs 兜底 + TokenKeepAlive 兜底 |
+| 后台静默 | ✅ NEW_DOCUMENT+MULTIPLE_TASK + onResume moveTaskToBack |
+| WebView 被杀自动恢复 | ✅ ensureReady + rebuildAndWait 兜底 |
 | 防并发重建 | ✅ rebuildMutex 互斥锁 |
-| 防窗口堆积 | ✅ finish 多余旧壳，保留一个 |
-| 统一队列 | ✅ webViewMutex 网页端+窗口端全局互斥，四操作串行入队 |
+| 统一队列 | ✅ webViewMutex 全局互斥 |
 | 版本号 | ✅ 编译时 Unix 时间戳自动生成 |
-| 模块元信息 | ✅ 天翼物联一站式服务工具 / 无桌面图标 / 静态 scope |
+
+> 已删除：Web 管理后台（WebAdminServer）、内网穿透（tunnel/）、服务状态面板。
 
 ### 7.2 正常运行逻辑
 
 **启动阶段**（微信启动后 ~8 秒）：
 1. 模块加载 → 消息捕获引擎 + 白名单 + AtMention 初始化
-2. `preInitH5()`：静默打开 CTWing OAuth（独立任务栈）→ 偷取 WebView 到透明 overlay → moveTaskToBack
-3. `pullToken()` 拉取 ACCESS_TOKEN 缓存
-4. `TokenKeepAlive` 每 30s tick 检测 WebView（死亡自动重建）；存活且超 30min → forceRebuild 刷新 token
+2. `preInitH5()`：静默打开 CTWing OAuth → 偷取 WebView 到透明 overlay
+3. `MMWebViewUI.onResume` 检测到 OAuth intent → 立即 moveTaskToBack（不抢前台）
+4. `pullToken()` 拉取 ACCESS_TOKEN 缓存
+5. `TokenKeepAlive` 每 30s tick 检测 WebView；存活且超 30min → reloadOAuthOnPool 刷新
 
 **消息处理阶段**（收到消息）：
 ```
 消息捕获 → 去重 → 白名单过滤 → 群聊 @ 检测
   → 关键词路由（contains 容错匹配）：
-      查询/诊断/续期/重绑：webViewMutex.withLock（统一队列）
-                → 查询/诊断：nativeGetWithRetry → 401 → forceRebuild → 重试 → 格式化
-                → 重绑：executeRebind（幂等→XHR→fallback NativeHttp→解析）
-                → 续期：forceRebuild + pullToken + 新旧对比
+      查询/诊断/重绑：webViewMutex.withLock（统一队列）
+        → callServiceAndWait → ensureReady → fireJs(SPA service)
+        → poll __dshResult → 格式化
+      续期：forceRebuild + pullToken
       其他：统一欢迎帮助信息
   → 群聊回复：@昵称 + 真实 @ 通知
 ```
 
-**Web 管理后台**（浏览器访问 `http://<设备IP>:60080/`）：
-```
-登录（默认 admin/admin123，SHA-256 存 accounts.json，Bearer token 会话验证）
-  → /api/status  /api/diagnose  /api/rebind  /api/selfcheck  /api/ocr
-  → 全部复用窗口端同一套业务函数（nativeGetWithRetry / executeRebind，webViewMutex 统一队列）
-  → 返回 JSON {ok, result/msg}
-```
-
-**内网穿透**（自研 TCP 反向隧道，替代 frpc）：
-```
-TunnelClient（设备端）→ NAS tunnel_server.py（控制端口 7000，systemd 开机自启）
-  → 设备1 remotePort 60080 / 设备2 remotePort 60081
-  → 公网域名 www.zhp98.fun 经路由器端口转发可达 Web 后台
-```
-
 **异常恢复阶段**（WebView 被杀 / token 过期）：
 ```
-WebView 被杀：pullToken 失败 → ensureReady → rebuildAndWait（rebuildMutex 锁）
-  → 静默重建 → finish 旧壳 + moveTaskToBack 新壳 → 重拉 token
+WebView 被杀：ensureReady → rebuildAndWait（rebuildMutex 锁）
+  → 静默重建 → 重拉 token
 
-Token 过期（401）：NativeHttp 返回 code=401 → forceRebuild 走完整 OAuth
-  → pullToken 换新 token → 重试请求（用户无感）
+Token 过期（401）：forceRebuild 走 OAuth → pullToken 换新 token → 重试
 ```
 
 ### 7.3 双开/多用户支持

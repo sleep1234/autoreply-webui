@@ -1,5 +1,9 @@
 # CTROBF1 Anti-Bot Challenge Page (ctwing.cn)
 
+> ⚠️ 历史研究记录（2026-09）。此文档记录的是早期逆向 CTROBF1 加密算法的探索过程。
+> 最终方案未手动实现加密，而是直接调用 SPA 自己的 service（sbu1 自动加密），
+> 详见 FIX_REBIND_403.md。
+
 ## Fetched from
 https://tywlonestop.ctwing.cn:8081/web-apps/
 
