@@ -357,7 +357,8 @@ object CtwingFacade {
         }
     }
     /**
-     * 统一 JS service 调用：先确保 SPA 就绪 → fire → poll __dshResult → 返回。 */
+     * 统一 JS service 调用：先确保 SPA 就绪 → fire → poll __dshResult → 返回。
+     * 网络抖动导致 poll 拿不到结果时，自动重试一次（共两次尝试）。 */
     suspend fun callServiceAndWait(method: String, argJson: String, timeoutMs: Long = 30_000L): String {
         // 先确保 SPA 已加载（否则 __findService 找不到任何组件）
         if (!ensureReady(20_000L)) {
@@ -366,8 +367,24 @@ object CtwingFacade {
         }
         acquireWakeLock()
         val escaped = escapeJs(argJson)
+
+        var result = pollServiceResult(method, escaped, timeoutMs)
+
+        // 网络抖动兜底：第一次没拿到有效结果，重试一次
+        if (result.length <= 20 || result == "null") {
+            XposedBridge.log("$TAG callService($method): empty result, retrying once")
+            kotlinx.coroutines.delay(1_000L)
+            result = pollServiceResult(method, escaped, timeoutMs)
+        }
+
+        releaseWakeLock()
+        XposedBridge.log("$TAG callService($method) result(${result.length}): ${result.take(300)}")
+        return result
+    }
+
+    /** 单次 fire + poll，返回 __dshResult 内容。 */
+    private suspend fun pollServiceResult(method: String, escaped: String, timeoutMs: Long): String {
         fireJs("window.__ctwing.${method}('${escaped}')")
-        
         var result = "null"
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
@@ -375,8 +392,6 @@ object CtwingFacade {
             result = pollDshResult()
             if (result.length > 20 && result != "null") break
         }
-        releaseWakeLock()
-        XposedBridge.log("$TAG callService($method) result(${result.length}): ${result.take(300)}")
         return result
     }
 
