@@ -1,5 +1,6 @@
 package dev.example.autoreply.ctwing
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.PowerManager
 import de.robv.android.xposed.XposedBridge
@@ -263,6 +264,9 @@ object CtwingFacade {
             CtwingJsBridge.isPageReady = false
             CtwingJsBridge.lastApiResponse = null
             CtwingWebViewHook.resetForRebuild()
+            // ★ 重建前先清空所有僵尸 Task（NEW_DOCUMENT 每次建新任务栈，
+            //   旧 Activity finish 后 Task 残留在 AMS，最近任务里越堆越多）
+            clearStaleCtwTasks()
             rebuildH5()
 
             // Poll findForHost every 3s until OAuth → SPA completes
@@ -300,6 +304,64 @@ object CtwingFacade {
     }
 
     /**
+     * 清空所有残留的 CTWing OAuth 空壳 Task。
+     *
+     * 问题背景：rebuildH5() 用 NEW_DOCUMENT + MULTIPLE_TASK 每次新建独立任务栈，
+     * WebView 被 steal 到透明 overlay 后，原 MMWebViewUI Activity 被 finish，
+     * 但 Task 本体残留在 AMS（ActivityThread.mActivities 已移除该 Activity，
+     * 所以 findActivitiesByClassName 看不到它，之前靠 size>1 的清理永远不触发）。
+     * 结果：最近任务里积累几十个点进去秒退的僵尸窗口。
+     *
+     * 方案：重建前用 ActivityManager.getAppTasks() 枚举所有 Task，
+     * 凡是 baseActivity 是 MMWebViewUI 的全部 finishAndRemoveTask（含当前正在用的，
+     * 因为它的 WebView 已经/即将被 steal 到 overlay，空壳 Task 无保留价值）。
+     */
+    private fun clearStaleCtwTasks() {
+        try {
+            val ctx = getAppContext() ?: return
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+            // getAppTasks() 必须在主线程
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    clearStaleCtwTasksMain(am)
+                }
+                return
+            }
+            clearStaleCtwTasksMain(am)
+        } catch (e: Exception) {
+            XposedBridge.log("$TAG clearStaleCtwTasks: ${e.message}")
+        }
+    }
+
+    private fun clearStaleCtwTasksMain(am: ActivityManager) {
+        var removed = 0
+        try {
+            for (task in am.appTasks) {
+                val base = try {
+                    task.taskInfo?.baseActivity?.className ?: ""
+                } catch (_: Exception) { "" }
+                if (base.contains("MMWebViewUI")) {
+                    try {
+                        task.finishAndRemoveTask()
+                        removed++
+                    } catch (_: Exception) {}
+                }
+            }
+            XposedBridge.log("$TAG cleanup: removed $removed stale MMWebViewUI task(s)")
+        } catch (e: Exception) {
+            XposedBridge.log("$TAG clearStaleCtwTasksMain: ${e.message}")
+        }
+    }
+
+    private fun getAppContext(): Context? {
+        return try {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val currentAt = atClass.getMethod("currentActivityThread").invoke(null)
+            currentAt.javaClass.getMethod("getApplication").invoke(currentAt) as? Context
+        } catch (_: Exception) { null }
+    }
+
+    /**
      * (Re)open the CTWing H5 inside WeChat SILENTLY.
      *
      * Ported from WX H5 Auto's H5Launcher + KeepAliveHook:
@@ -311,11 +373,7 @@ object CtwingFacade {
      */
     private fun rebuildH5() {
         try {
-            val ctx = try {
-                val atClass = Class.forName("android.app.ActivityThread")
-                val currentAt = atClass.getMethod("currentActivityThread").invoke(null)
-                currentAt.javaClass.getMethod("getApplication").invoke(currentAt) as? Context
-            } catch (_: Exception) { null }
+            val ctx = getAppContext()
             if (ctx == null) {
                 XposedBridge.log("$TAG rebuild: no app context")
                 return
