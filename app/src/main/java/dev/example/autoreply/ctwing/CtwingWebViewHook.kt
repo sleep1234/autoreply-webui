@@ -791,9 +791,9 @@ object CtwingWebViewHook {
                                 if (WebViewPool.steal(wv)) {
                                     log("★ CTWing WebView stolen into overlay pool")
                                     targetView = wv
-                                    // ★ 空壳清理：WebView 已移到 overlay，
-                                    //   当前 MMWebViewUI 变空壳，finish 掉防止堆积。
-                                    finishHostShell(activity)
+                                    // ★ 不做宿主 Activity 清理——finish/moveTaskToBack
+                                    //   都会扰动 X5 binder，导致 evaluateJavascript 超时。
+                                    //   onResume hook 已负责静默 moveTaskToBack。
                                 }
                             }
                         } catch (e: Exception) {
@@ -817,24 +817,6 @@ object CtwingWebViewHook {
 
     private var scanAttempts = 0
     private val MAX_RESCAN = 20  // 20 × 3s = 60s max waiting for OAuth→wxLogin
-
-    /**
-     * 宿主 MMWebViewUI 在 WebView 被 steal 后变空壳。不能 finish（会断 X5
-     * binder），只 moveTaskToBack 隐藏。下次 rebuild 前由 finishAllShells 统一清。 */
-    private fun finishHostShell(activity: android.app.Activity) {
-        try {
-            activity.runOnUiThread {
-                try {
-                    activity.moveTaskToBack(true)
-                    log("finishHostShell: moved to back (kept alive)")
-                } catch (e: Exception) {
-                    log("finishHostShell failed: ${e.message}")
-                }
-            }
-        } catch (e: Exception) {
-            log("finishHostShell runOnUiThread failed: ${e.message}")
-        }
-    }
 
     /** Inject payload into a WebView that we know should be CTWing. */
     private fun injectIfCtwing(webView: Any) {
@@ -900,10 +882,9 @@ object CtwingWebViewHook {
     }
 
     /**
-     * 清空所有 MMWebViewUI 空壳 Activity（rebuild 超时/失败时调用）。
-     * 它们已经失去 WebView（steal 前为空、或 steal 后为壳）。
-     * 用 finish() 而非 finishAndRemoveTask —— 后者会连带销毁 X5 渲染
-     * 进程的 binder 通道，导致 overlay 里的 evaluateJavascript 回调超时。
+     * 清空所有 MMWebViewUI 空壳（rebuild 之前或超时时调用）。
+     * 旧 WebView 已死（这就是为什么触发 rebuild），
+     * 所以所有历史 MMWebViewUI 的 X5 binder 都不再需要——finish 是安全的。
      */
     fun finishAllShells() {
         try {
@@ -920,7 +901,7 @@ object CtwingWebViewHook {
                     }
                 } catch (_: Exception) {}
             }
-            log("finishAllShells: finished $removed MMWebViewUI shell(s)")
+            log("finishAllShells: finished $removed MMWebViewUI(s)")
         } catch (e: Exception) {
             log("finishAllShells failed: ${e.message}")
         }

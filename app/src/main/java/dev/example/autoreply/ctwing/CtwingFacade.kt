@@ -311,8 +311,8 @@ object CtwingFacade {
             while (System.currentTimeMillis() < deadline) {
                 kotlinx.coroutines.delay(3_000L)
                 if (CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn") != null) {
-                    // WebView 已 steal 到 overlay → 宿主是空壳 → finish 掉
-                    CtwingWebViewHook.finishAllShells()
+                    // WebView 已 steal 到 overlay → steal 成功。
+                    // 不做任何 Activity 清理（finish 会断 X5 binder）。
                     XposedBridge.log("$TAG H5 rebuild: found via findForHost")
                     ok = true
                     break

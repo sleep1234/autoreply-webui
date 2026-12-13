@@ -238,12 +238,15 @@ object WebViewPool {
             if (!windowCreated) { XposedBridge.log("$TAG steal: window not ready"); return false }
             val v = view as? View ?: return false
 
-            // 记住宿主 Activity（可能是 ContextThemeWrapper 包装，逐层解包）
-            // steal 后 WebView 被移走，宿主 MMWebViewUI 变成空壳，调 finish()
-            // 正常结束 Activity。单 Activity Task 会被 AMS 自动回收，不会堆积。
-            // 注意：不能用 finishAndRemoveTask——它会连带销毁 X5 渲染进程的
-            // binder 通道，导致 overlay 里的 evaluateJavascript 回调永远超时。
-            val hostActivity = unwrapActivity(v.context)
+            // ★ 关键检查：如果 WebView 已经在 overlay 里，不做 detach-reattach。
+            //   detach-reattach 会打断 X5 渲染进程的 binder 通道，
+            //   导致 evaluateJavascript 的 ValueCallback 永远不触发。
+            if (v.parent === poolView) {
+                XposedBridge.log("$TAG steal: already in pool, skip detach-reattach")
+                webView = v
+                ready = true
+                return true
+            }
 
             val parent = v.parent as? ViewGroup
             parent?.removeView(v)
@@ -259,24 +262,7 @@ object WebViewPool {
             onResume(v)
             webView = v
             ready = true
-            XposedBridge.log("$TAG ★ WebView stolen and activated")
-
-            // ★ 空壳处理：WebView 已挂到 overlay，宿主 Activity 变空壳，
-            //   不能 finish（会断 X5 binder），只 moveTaskToBack 隐藏。
-            if (hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
-                try {
-                    hostActivity.runOnUiThread {
-                        try {
-                            hostActivity.moveTaskToBack(true)
-                            XposedBridge.log("$TAG steal: host moved to back")
-                        } catch (e: Exception) {
-                            XposedBridge.log("$TAG steal: moveTaskToBack failed: ${e.message}")
-                        }
-                    }
-                } catch (e: Exception) {
-                    XposedBridge.log("$TAG steal: runOnUiThread failed: ${e.message}")
-                }
-            }
+            XposedBridge.log("$TAG ★ WebView stolen and activated (host activity untouched)")
             return true
         } catch (e: Exception) {
             XposedBridge.log("$TAG steal failed: ${e.message}")
@@ -284,7 +270,8 @@ object WebViewPool {
         }
     }
 
-    /** 从 Context 层层解包出宿主 Activity（WebView.context 可能是 ContextWrapper）。 */
+    /** 从 Context 层层解包出宿主 Activity（WebView.context 可能是 ContextWrapper）。
+     *  保留用于未来需要区分"当前壳"和"历史空壳"的精细清理逻辑。 */
     private fun unwrapActivity(ctx: Context?): android.app.Activity? {
         var c = ctx
         while (c != null) {
