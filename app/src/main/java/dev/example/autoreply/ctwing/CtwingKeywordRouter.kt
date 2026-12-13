@@ -97,12 +97,17 @@ object CtwingKeywordRouter {
                             !body.contains("\"code\":401")
                         }.getOrDefault(false)
                         val sb = StringBuilder()
-                        sb.append("✅ 天翼物联一站式服务工具\n")
+                        sb.append("✅ 台州电信物联网服务工具\n")
                         sb.append("· 后台服务：${if (webViewAlive) "正常" else "异常（WebView 丢失）"}\n")
                         sb.append("· 登录态：${if (renewed) "正常（已重建）" else "重建失败"}\n")
                         sb.append("· 旧 token：$oldToken\n")
                         sb.append("· 新 token：$newToken\n")
                         sb.append("· 白名单：${if (whitelist.isEmpty()) "未启用（不回复任何人）" else "已启用（${whitelist.size} 个会话）"}")
+                        if (whitelist.isNotEmpty()) {
+                            for (e in whitelist) {
+                                sb.append("\n    ${e.name}（${if (e.isGroup) "群聊" else "私聊"}）")
+                            }
+                        }
                         send(sb.toString())
                         return true
                     } catch (e2: Exception) {
@@ -118,11 +123,16 @@ object CtwingKeywordRouter {
                     else -> "未知"
                 }
                 val sb = StringBuilder()
-                sb.append("✅ 天翼物联一站式服务工具\n")
+                sb.append("✅ 台州电信物联网服务工具\n")
                 sb.append("· 后台服务：${if (webViewAlive) "正常" else "异常（WebView 丢失）"}\n")
                 sb.append("· 登录态：$tokenState\n")
                 sb.append("· token：${token ?: "（空）"}\n")
                 sb.append("· 白名单：${if (whitelist.isEmpty()) "未启用（不回复任何人）" else "已启用（${whitelist.size} 个会话）"}")
+                        if (whitelist.isNotEmpty()) {
+                            for (e in whitelist) {
+                                sb.append("\n    ${e.name}（${if (e.isGroup) "群聊" else "私聊"}）")
+                            }
+                        }
                 send(sb.toString())
             } catch (e: Exception) {
                 send("❌ 状态查询失败：${e.message}")

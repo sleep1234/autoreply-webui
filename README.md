@@ -1,9 +1,9 @@
-# 天翼物联一站式服务工具 — Xposed 免登自动回复（LSPosed 模块）
+# 台州电信物联网服务工具 — Xposed 免登自动回复（LSPosed 模块）
 
 Target: WeChat 8.0.76 (`com.tencent.mm`), Xiaomi 14 Pro, KernelSU root.
 
 微信双开（user 999）中的 LSPosed 模块，通过 WCDB hook 捕获群聊消息，白名单 + @ 过滤后，
-调用天翼物联（CTWing）SPA 的 **sbu1 加密 API**，自动回复查询/诊断/机卡重绑结果。
+调用台州电信物联网（CTWing）SPA 的 **sbu1 加密 API**，自动回复查询/诊断/机卡重绑结果。
 
 ## 核心能力
 

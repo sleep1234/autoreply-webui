@@ -184,7 +184,7 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
 
                 // 非 CTWing 命令 → 统一回复使用帮助
                 val reply = """
-                    🤖 欢迎使用天翼物联一站式服务工具！
+                    🤖 欢迎使用台州电信物联网服务工具！
                     
                     📋 可用命令：
                     · 查询 ICCID或接入号 — 查询卡片详情
