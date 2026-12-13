@@ -238,6 +238,11 @@ object WebViewPool {
             if (!windowCreated) { XposedBridge.log("$TAG steal: window not ready"); return false }
             val v = view as? View ?: return false
 
+            // 记住宿主 Activity（可能是 ContextThemeWrapper 包装，逐层解包）
+            // steal 后 WebView 被移走，宿主 MMWebViewUI 变成空壳，
+            // 立即 finishAndRemoveTask 把它从最近任务列表彻底移除，防止僵尸 Task 堆积
+            val hostActivity = unwrapActivity(v.context)
+
             val parent = v.parent as? ViewGroup
             parent?.removeView(v)
             XposedBridge.log("$TAG detached from parent=${parent?.javaClass?.simpleName ?: "none"}")
@@ -253,11 +258,38 @@ object WebViewPool {
             webView = v
             ready = true
             XposedBridge.log("$TAG ★ WebView stolen and activated")
+
+            // ★ 空壳 Task 清理：WebView 已挂到 overlay，宿主 Activity 无内容，
+            //   finishAndRemoveTask 从最近任务列表删掉它（不影响已移走的渲染器）
+            if (hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
+                try {
+                    hostActivity.runOnUiThread {
+                        try {
+                            hostActivity.finishAndRemoveTask()
+                            XposedBridge.log("$TAG steal: host MMWebViewUI finishAndRemoveTask done")
+                        } catch (e: Exception) {
+                            XposedBridge.log("$TAG steal: finishAndRemoveTask failed: ${e.message}")
+                        }
+                    }
+                } catch (e: Exception) {
+                    XposedBridge.log("$TAG steal: runOnUiThread failed: ${e.message}")
+                }
+            }
             return true
         } catch (e: Exception) {
             XposedBridge.log("$TAG steal failed: ${e.message}")
             return false
         }
+    }
+
+    /** 从 Context 层层解包出宿主 Activity（WebView.context 可能是 ContextWrapper）。 */
+    private fun unwrapActivity(ctx: Context?): android.app.Activity? {
+        var c = ctx
+        while (c != null) {
+            if (c is android.app.Activity) return c
+            c = if (c is android.content.ContextWrapper) c.baseContext else null
+        }
+        return null
     }
 
     // ====================================================================
