@@ -55,6 +55,7 @@ object CtwingKeywordRouter {
         // 但保持关键词优先级：重绑 > 诊断 > 查询，避免「查询」误匹配「重绑查询」
         val op = when {
             lower.contains("重绑") || lower.contains("rebind") || lower.contains("解绑") -> "rebind"
+            lower.contains("批量获取imei") || lower.contains("批量查imei") -> "batchimei"
             lower.contains("诊断") || lower.contains("diagnose") -> "diagnose"
             lower.contains("查询") || lower.contains("查卡") || lower.contains("query") -> "query"
             // 状态自检 + 续期（无卡号，需在 ICCID 检查前处理）
@@ -136,6 +137,43 @@ object CtwingKeywordRouter {
                 send(sb.toString())
             } catch (e: Exception) {
                 send("❌ 状态查询失败：${e.message}")
+            }
+            return true
+        }
+
+        // ---- 批量获取 IMEI（中英文逗号分隔卡号，逐个查询后汇总） ----
+        if (op == "batchimei") {
+            try {
+                val numbersPart = content.replaceFirst(
+                    Regex("批量获取imei|批量查imei", RegexOption.IGNORE_CASE), "").trim()
+                // 自适应中英文逗号
+                val cards = numbersPart.split(Regex("[,，]")).map { it.trim() }.filter { it.isNotBlank() }
+                if (cards.isEmpty()) {
+                    send("请提供至少一个卡号，例如：\n批量获取imei 8986032548200686692，19912345678")
+                    return true
+                }
+                send("🔄 正在批量获取 ${cards.size} 张卡的 IMEI…")
+                val results = mutableListOf<String>()
+                for (card in cards) {
+                    try {
+                        // 每张卡走 SPA sbu1 查询
+                        val raw = CtwingFacade.webViewMutex.withLock {
+                            CtwingFacade.callServiceAndWait("queryCard",
+                                org.json.JSONObject().apply { put("id", card) }.toString(), 30_000L)
+                        }
+                        val imei = raw?.let { extractImei(it) }
+                        results.add("$card → ${imei ?: "无IMEI"}")
+                    } catch (e: Exception) {
+                        XposedBridge.log("$TAG batchimei $card failed: ${e.message}")
+                        results.add("$card → 查询失败")
+                    }
+                }
+                val sb = StringBuilder()
+                sb.append("📱 批量IMEI（共 ${cards.size} 张）\n")
+                results.forEach { sb.append("$it\n") }
+                send(sb.toString().trimEnd())
+            } catch (e: Exception) {
+                send("❌ 批量查询失败：${e.message}")
             }
             return true
         }
@@ -714,5 +752,42 @@ object CtwingKeywordRouter {
     private fun maskToken(token: String?): String {
         if (token.isNullOrBlank()) return "（空）"
         return token.take(8) + "…（共 ${token.length} 位）"
+    }
+
+    /**
+     * 从查询返回里提取 IMEI。优先 machineRebind.lastImei（当前IMEI），
+     * 回退 machineRebind.bindImei（绑定IMEI）。查不到返回 null。
+     * 返回可能是 {body:"..."} 包装或直接 JSON，逐层剥离。
+     */
+    private fun extractImei(raw: String): String? {
+        return try {
+            var json = raw.trim()
+            // 去掉可能的引号包裹 + 转义
+            if (json.startsWith("\"") && json.endsWith("\"")) {
+                json = json.substring(1, json.length - 1)
+            }
+            json = json.replace("\\\"", "\"")
+            val root = org.json.JSONObject(json)
+            // Sync-XHR 包装 {status, body:"{...}"}
+            val bodyStr = root.optString("body", "")
+            val data = if (bodyStr.isNotBlank() && bodyStr.length > 10) {
+                runCatching { org.json.JSONObject(bodyStr) }.getOrNull() ?: root
+            } else {
+                root
+            }
+            // 逐层找 machineRebind
+            val d = data.optJSONObject("data") ?: data
+            val mr = d.optJSONObject("machineRebind")
+            if (mr != null) {
+                val last = mr.optString("lastImei", "")
+                if (last.isNotBlank() && last != "null") return last
+                val bind = mr.optString("bindImei", "")
+                if (bind.isNotBlank() && bind != "null") return bind
+            }
+            null
+        } catch (e: Exception) {
+            XposedBridge.log("$TAG extractImei failed: ${e.message}")
+            null
+        }
     }
 }
