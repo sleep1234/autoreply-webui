@@ -239,8 +239,10 @@ object WebViewPool {
             val v = view as? View ?: return false
 
             // 记住宿主 Activity（可能是 ContextThemeWrapper 包装，逐层解包）
-            // steal 后 WebView 被移走，宿主 MMWebViewUI 变成空壳，
-            // 立即 finishAndRemoveTask 把它从最近任务列表彻底移除，防止僵尸 Task 堆积
+            // steal 后 WebView 被移走，宿主 MMWebViewUI 变成空壳，调 finish()
+            // 正常结束 Activity。单 Activity Task 会被 AMS 自动回收，不会堆积。
+            // 注意：不能用 finishAndRemoveTask——它会连带销毁 X5 渲染进程的
+            // binder 通道，导致 overlay 里的 evaluateJavascript 回调永远超时。
             val hostActivity = unwrapActivity(v.context)
 
             val parent = v.parent as? ViewGroup
@@ -259,16 +261,16 @@ object WebViewPool {
             ready = true
             XposedBridge.log("$TAG ★ WebView stolen and activated")
 
-            // ★ 空壳 Task 清理：WebView 已挂到 overlay，宿主 Activity 无内容，
-            //   finishAndRemoveTask 从最近任务列表删掉它（不影响已移走的渲染器）
+            // ★ 空壳清理：WebView 已挂到 overlay，宿主 Activity 无内容，
+            //   调正常 finish() 让单 Activity Task 自然结束（不影响 overlay 渲染器）
             if (hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
                 try {
                     hostActivity.runOnUiThread {
                         try {
-                            hostActivity.finishAndRemoveTask()
-                            XposedBridge.log("$TAG steal: host MMWebViewUI finishAndRemoveTask done")
+                            hostActivity.finish()
+                            XposedBridge.log("$TAG steal: host MMWebViewUI finished")
                         } catch (e: Exception) {
-                            XposedBridge.log("$TAG steal: finishAndRemoveTask failed: ${e.message}")
+                            XposedBridge.log("$TAG steal: finish failed: ${e.message}")
                         }
                     }
                 } catch (e: Exception) {

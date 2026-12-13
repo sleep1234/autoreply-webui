@@ -172,21 +172,45 @@ object CtwingFacade {
     }
 
     /** Pull token from SPA. Deletes stale comment about IPC. */
-    suspend fun forceRebuild(timeoutMs: Long = 30_000L): Boolean {
+    suspend fun forceRebuild(timeoutMs: Long = 40_000L): Boolean = rebuildMutex.withLock {
         XposedBridge.log("$TAG force rebuild (token expired)")
         // reload OAuth 换新 token，WebView 存活→reload 池内 WebView，否则→rebuild
         val wv = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn")
         val ok = if (wv != null) {
             XposedBridge.log("$TAG forceRebuild: reload OAuth on existing WebView")
             reloadOAuthOnPool(wv)
-            kotlinx.coroutines.delay(8_000L)
-            true
+            // ★ 关键修复：不能只 delay 8s 就返回。必须等到 SPA 真正加载完
+            //   （URL 从 wxLogin 跳回 web-apps/ 才算 OAuth 完成、cookie 已写入），
+            //   否则紧随其后的 pullToken 会在 OAuth 中转页 evaluateJavascript
+            //   一直等到超时（拿不到 ACCESS_TOKEN）。
+            waitForSpaReady(wv, timeoutMs)
         } else {
             rebuildAndWait(timeoutMs)
         }
         // 重置 token 缓存时间戳，强制下次 pullToken 从 WebView 重读新 token
         lastTokenPullAt = 0L
         return ok
+    }
+
+    /**
+     * 轮询等待 SPA 加载完成：URL 包含 web-apps/ 且不再是 wxLogin。
+     * 最长等 [timeoutMs]，期间每 2s 检查一次 getUrl()。
+     */
+    private suspend fun waitForSpaReady(wv: Any, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(2_000L)
+            val url = try {
+                wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: ""
+            } catch (_: Exception) { "" }
+            if (url.contains("web-apps") && !url.contains("wxLogin")) {
+                XposedBridge.log("$TAG waitForSpaReady: SPA loaded (${url.take(80)})")
+                return true
+            }
+            XposedBridge.log("$TAG waitForSpaReady: still ${url.take(60)}")
+        }
+        XposedBridge.log("$TAG waitForSpaReady: timeout after ${timeoutMs}ms")
+        return false
     }
 
     /**
@@ -271,10 +295,7 @@ object CtwingFacade {
             while (System.currentTimeMillis() < deadline) {
                 kotlinx.coroutines.delay(3_000L)
                 if (CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn") != null) {
-                    // WebView 已偷取到 overlay。此时宿主 MMWebViewUI 全是空壳
-                    // （WebView 已 move 到 overlay，Activity 无内容），必须
-                    // finishAndRemoveTask 从最近任务列表彻底移除，绝不能用
-                    // moveTaskToBack 保活——那只会让空壳 Task 无限堆积。
+                    // WebView 已 steal 到 overlay → 宿主是空壳 → finish 掉
                     CtwingWebViewHook.finishAllShells()
                     XposedBridge.log("$TAG H5 rebuild: found via findForHost")
                     ok = true
@@ -283,8 +304,6 @@ object CtwingFacade {
             }
             if (!ok) {
                 XposedBridge.log("$TAG H5 rebuild: timeout, cleaning up zombie shell")
-                // OAuth 没走到 SPA → steal 没发生 → 当前 MMWebViewUI 是空壳
-                // finishAndRemoveTask 从最近任务列表移除，防止僵尸堆积
                 CtwingWebViewHook.finishAllShells()
             }
             ok

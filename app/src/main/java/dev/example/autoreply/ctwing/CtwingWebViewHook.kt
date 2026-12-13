@@ -55,6 +55,18 @@ object CtwingWebViewHook {
                 } catch (_: Exception) {}
             }
         }
+        // ★ WeakHashMap 条目可能被 GC 清理，但 WebView 还在 overlay 里活着。
+        //   TokenKeepAlive 靠 findForHost 判定死活，必须兜底检查 pool WebView。
+        val poolWv = WebViewPool.webView
+        if (poolWv != null) {
+            try {
+                val url = poolWv.javaClass.getMethod("getUrl").invoke(poolWv) as? String ?: ""
+                if (url.contains(host)) {
+                    log("findForHost($host) fallback via pool: ${url.take(120)}")
+                    return poolWv
+                }
+            } catch (_: Exception) {}
+        }
         return null
     }
 
@@ -779,9 +791,8 @@ object CtwingWebViewHook {
                                 if (WebViewPool.steal(wv)) {
                                     log("★ CTWing WebView stolen into overlay pool")
                                     targetView = wv
-                                    // ★ 空壳 Task 清理：WebView 已移到 overlay，
-                                    //   当前 MMWebViewUI 变空壳，立即 finishAndRemoveTask
-                                    //   从最近任务列表彻底移除，防止僵尸 Task 堆积。
+                                    // ★ 空壳清理：WebView 已移到 overlay，
+                                    //   当前 MMWebViewUI 变空壳，finish 掉防止堆积。
                                     finishHostShell(activity)
                                 }
                             }
@@ -809,16 +820,16 @@ object CtwingWebViewHook {
 
     /**
      * WebView 已被 steal 到 overlay 后，宿主 MMWebViewUI 是空壳，
-     * 调 finishAndRemoveTask 从最近任务列表彻底移除，防止僵尸 Task 堆积。
-     * 必须在主线程执行。
-     */
+     * 调 finish() 正常结束 Activity。单 Activity Task 会被 AMS 自动回收，
+     * 不会在最近任务里堆积（和 finishAndRemoveTask 不同，finish 不断 X5
+     * binder 通道，不影响 overlay 里的 evaluateJavascript 回调）。 */
     private fun finishHostShell(activity: android.app.Activity) {
         try {
             activity.runOnUiThread {
                 try {
                     if (!activity.isFinishing && !activity.isDestroyed) {
-                        activity.finishAndRemoveTask()
-                        log("finishHostShell: MMWebViewUI removed from recents")
+                        activity.finish()
+                        log("finishHostShell: MMWebViewUI finished")
                     }
                 } catch (e: Exception) {
                     log("finishHostShell failed: ${e.message}")
@@ -894,8 +905,9 @@ object CtwingWebViewHook {
 
     /**
      * 清空所有 MMWebViewUI 空壳 Activity（rebuild 超时/失败时调用）。
-     * 它们已经失去 WebView（steal 前为空、或 steal 后为壳），
-     * finishAndRemoveTask 会从最近任务列表彻底移除，不残留僵尸 Task。
+     * 它们已经失去 WebView（steal 前为空、或 steal 后为壳）。
+     * 用 finish() 而非 finishAndRemoveTask —— 后者会连带销毁 X5 渲染
+     * 进程的 binder 通道，导致 overlay 里的 evaluateJavascript 回调超时。
      */
     fun finishAllShells() {
         try {
@@ -907,12 +919,12 @@ object CtwingWebViewHook {
             for (act in findActivitiesByClassName("MMWebViewUI")) {
                 try {
                     if (!act.isFinishing && !act.isDestroyed) {
-                        act.finishAndRemoveTask()
+                        act.finish()
                         removed++
                     }
                 } catch (_: Exception) {}
             }
-            log("finishAllShells: removed $removed MMWebViewUI shell(s)")
+            log("finishAllShells: finished $removed MMWebViewUI shell(s)")
         } catch (e: Exception) {
             log("finishAllShells failed: ${e.message}")
         }
