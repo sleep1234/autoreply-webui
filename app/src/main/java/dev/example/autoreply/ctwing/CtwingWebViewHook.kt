@@ -889,4 +889,30 @@ object CtwingWebViewHook {
             }
         } catch (_: Exception) { emptyList() }
     }
+
+    /**
+     * 清空所有 MMWebViewUI 空壳 Activity（rebuild 超时/失败时调用）。
+     * 它们已经失去 WebView（steal 前为空、或 steal 后为壳），
+     * finishAndRemoveTask 会从最近任务列表彻底移除，不残留僵尸 Task。
+     */
+    fun finishAllShells() {
+        try {
+            if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+                mainHandler.post { finishAllShells() }
+                return
+            }
+            var removed = 0
+            for (act in findActivitiesByClassName("MMWebViewUI")) {
+                try {
+                    if (!act.isFinishing && !act.isDestroyed) {
+                        act.finishAndRemoveTask()
+                        removed++
+                    }
+                } catch (_: Exception) {}
+            }
+            log("finishAllShells: removed $removed MMWebViewUI shell(s)")
+        } catch (e: Exception) {
+            log("finishAllShells failed: ${e.message}")
+        }
+    }
 }

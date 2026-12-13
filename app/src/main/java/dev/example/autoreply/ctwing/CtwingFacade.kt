@@ -294,7 +294,12 @@ object CtwingFacade {
                     break
                 }
             }
-            if (!ok) XposedBridge.log("$TAG H5 rebuild: timeout")
+            if (!ok) {
+                XposedBridge.log("$TAG H5 rebuild: timeout, cleaning up zombie shell")
+                // OAuth 没走到 SPA → steal 没发生 → 当前 MMWebViewUI 是空壳
+                // finishAndRemoveTask 从最近任务列表移除，防止僵尸堆积
+                CtwingWebViewHook.finishAllShells()
+            }
             ok
         }
     }
