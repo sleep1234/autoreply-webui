@@ -777,6 +777,10 @@ object CtwingWebViewHook {
                                 if (WebViewPool.steal(wv)) {
                                     log("★ CTWing WebView stolen into overlay pool")
                                     targetView = wv
+                                    // ★ 空壳 Task 清理：WebView 已移到 overlay，
+                                    //   当前 MMWebViewUI 变空壳，立即 finishAndRemoveTask
+                                    //   从最近任务列表彻底移除，防止僵尸 Task 堆积。
+                                    finishHostShell(activity)
                                 }
                             }
                         } catch (e: Exception) {
@@ -800,6 +804,28 @@ object CtwingWebViewHook {
 
     private var scanAttempts = 0
     private val MAX_RESCAN = 20  // 20 × 3s = 60s max waiting for OAuth→wxLogin
+
+    /**
+     * WebView 已被 steal 到 overlay 后，宿主 MMWebViewUI 是空壳，
+     * 调 finishAndRemoveTask 从最近任务列表彻底移除，防止僵尸 Task 堆积。
+     * 必须在主线程执行。
+     */
+    private fun finishHostShell(activity: android.app.Activity) {
+        try {
+            activity.runOnUiThread {
+                try {
+                    if (!activity.isFinishing && !activity.isDestroyed) {
+                        activity.finishAndRemoveTask()
+                        log("finishHostShell: MMWebViewUI removed from recents")
+                    }
+                } catch (e: Exception) {
+                    log("finishHostShell failed: ${e.message}")
+                }
+            }
+        } catch (e: Exception) {
+            log("finishHostShell runOnUiThread failed: ${e.message}")
+        }
+    }
 
     /** Inject payload into a WebView that we know should be CTWing. */
     private fun injectIfCtwing(webView: Any) {
