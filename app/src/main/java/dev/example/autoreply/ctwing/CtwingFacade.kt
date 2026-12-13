@@ -108,6 +108,22 @@ object CtwingFacade {
 
     /** 从 SPA 读 cookie/localStorage 并解析成 JSONObject（不含缓存写入）。 */
     private suspend fun pullTokenRaw(): org.json.JSONObject? {
+        // ★ 关键：确认 WebView 的 URL 已经到达 SPA（不是 wxLogin 或 OAuth 中转页），
+        //   否则 evaluateJavascript 的 ValueCallback 在 X5 沙箱未就绪时不触发。
+        val wv = CtwingWebViewHook.currentWebView()
+        if (wv != null) {
+            val url = try {
+                wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: ""
+            } catch (_: Exception) { "" }
+            if (!url.contains("web-apps") || url.contains("wxLogin")) {
+                XposedBridge.log("$TAG pullToken: SPA not ready, waiting (url=${url.take(60)})")
+                val ready = waitForSpaReady(wv, 30_000L)
+                if (!ready) {
+                    XposedBridge.log("$TAG pullToken: SPA never loaded, giving up")
+                    return null
+                }
+            }
+        }
         val script = """
             (function(){
                 try {

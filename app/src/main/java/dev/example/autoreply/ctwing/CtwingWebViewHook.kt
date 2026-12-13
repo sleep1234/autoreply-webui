@@ -819,18 +819,14 @@ object CtwingWebViewHook {
     private val MAX_RESCAN = 20  // 20 × 3s = 60s max waiting for OAuth→wxLogin
 
     /**
-     * WebView 已被 steal 到 overlay 后，宿主 MMWebViewUI 是空壳，
-     * 调 finish() 正常结束 Activity。单 Activity Task 会被 AMS 自动回收，
-     * 不会在最近任务里堆积（和 finishAndRemoveTask 不同，finish 不断 X5
-     * binder 通道，不影响 overlay 里的 evaluateJavascript 回调）。 */
+     * 宿主 MMWebViewUI 在 WebView 被 steal 后变空壳。不能 finish（会断 X5
+     * binder），只 moveTaskToBack 隐藏。下次 rebuild 前由 finishAllShells 统一清。 */
     private fun finishHostShell(activity: android.app.Activity) {
         try {
             activity.runOnUiThread {
                 try {
-                    if (!activity.isFinishing && !activity.isDestroyed) {
-                        activity.finish()
-                        log("finishHostShell: MMWebViewUI finished")
-                    }
+                    activity.moveTaskToBack(true)
+                    log("finishHostShell: moved to back (kept alive)")
                 } catch (e: Exception) {
                     log("finishHostShell failed: ${e.message}")
                 }

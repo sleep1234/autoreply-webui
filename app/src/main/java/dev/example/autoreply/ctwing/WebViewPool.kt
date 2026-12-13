@@ -261,16 +261,16 @@ object WebViewPool {
             ready = true
             XposedBridge.log("$TAG ★ WebView stolen and activated")
 
-            // ★ 空壳清理：WebView 已挂到 overlay，宿主 Activity 无内容，
-            //   调正常 finish() 让单 Activity Task 自然结束（不影响 overlay 渲染器）
+            // ★ 空壳处理：WebView 已挂到 overlay，宿主 Activity 变空壳，
+            //   不能 finish（会断 X5 binder），只 moveTaskToBack 隐藏。
             if (hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
                 try {
                     hostActivity.runOnUiThread {
                         try {
-                            hostActivity.finish()
-                            XposedBridge.log("$TAG steal: host MMWebViewUI finished")
+                            hostActivity.moveTaskToBack(true)
+                            XposedBridge.log("$TAG steal: host moved to back")
                         } catch (e: Exception) {
-                            XposedBridge.log("$TAG steal: finish failed: ${e.message}")
+                            XposedBridge.log("$TAG steal: moveTaskToBack failed: ${e.message}")
                         }
                     }
                 } catch (e: Exception) {
