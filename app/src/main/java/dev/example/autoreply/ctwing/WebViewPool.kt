@@ -326,4 +326,16 @@ object WebViewPool {
         onResume(wv)
         return true
     }
+
+    /**
+     * 重建前重置 pool 状态。
+     * 旧 WebView 已死（这就是触发 rebuild 的原因），必须把 ready/webView
+     * 复位，否则下一个 MMWebViewUI 的 WebView 不会被 steal（ready=true 短路），
+     * 而是被 moveTaskToBack 保活成空壳 Task，在最近任务里无限堆积。
+     */
+    fun reset() {
+        webView = null
+        ready = false
+        XposedBridge.log("$TAG reset: pool state cleared for rebuild")
+    }
 }

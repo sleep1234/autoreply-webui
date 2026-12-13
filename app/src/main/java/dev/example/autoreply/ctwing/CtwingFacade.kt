@@ -271,24 +271,11 @@ object CtwingFacade {
             while (System.currentTimeMillis() < deadline) {
                 kotlinx.coroutines.delay(3_000L)
                 if (CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn") != null) {
-                    // WebView 已偷取到 overlay。清理残留空壳窗口：
-                    // - 保留最新一个 MMWebViewUI 用 moveTaskToBack（保活渲染器）
-                    // - finish 掉多余的旧壳（NEW_DOCUMENT 每次建新窗口不会自动杀旧的）
-                    val activities = CtwingWebViewHook.findActivitiesByClassName("MMWebViewUI")
-                    if (activities.size > 1) {
-                        // 多余旧壳 → finish（WebView 已偷走，空壳 finish 不影响渲染器）
-                        for (act in activities.dropLast(1)) {
-                            if (!act.isFinishing && !act.isDestroyed) {
-                                act.runOnUiThread { act.finish() }
-                                XposedBridge.log("$TAG cleanup: finished stale ${act.javaClass.simpleName}")
-                            }
-                        }
-                    }
-                    // 最新一个 → moveTaskToBack 保活
-                    activities.lastOrNull()?.let { act ->
-                        act.runOnUiThread { act.moveTaskToBack(true) }
-                        XposedBridge.log("$TAG silent: moved ${act.javaClass.simpleName} to back")
-                    }
+                    // WebView 已偷取到 overlay。此时宿主 MMWebViewUI 全是空壳
+                    // （WebView 已 move 到 overlay，Activity 无内容），必须
+                    // finishAndRemoveTask 从最近任务列表彻底移除，绝不能用
+                    // moveTaskToBack 保活——那只会让空壳 Task 无限堆积。
+                    CtwingWebViewHook.finishAllShells()
                     XposedBridge.log("$TAG H5 rebuild: found via findForHost")
                     ok = true
                     break

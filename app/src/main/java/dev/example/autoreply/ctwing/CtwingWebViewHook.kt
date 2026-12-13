@@ -506,6 +506,8 @@ object CtwingWebViewHook {
         lastCtwingWebView = null
         lastWebView = null
         injected = false
+        // ★ 重置 pool 状态，让下一个 MMWebViewUI 的 WebView 能被 steal
+        WebViewPool.reset()
     }
 
     /** Re-inject the JS payload into the given WebView (e.g. after SPA navigation). */
