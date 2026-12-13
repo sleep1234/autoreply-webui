@@ -146,8 +146,8 @@ object CtwingKeywordRouter {
             try {
                 val numbersPart = content.replaceFirst(
                     Regex("批量获取imei|批量查imei", RegexOption.IGNORE_CASE), "").trim()
-                // 自适应中英文逗号
-                val cards = numbersPart.split(Regex("[,，]")).map { it.trim() }.filter { it.isNotBlank() }
+                // 直接用数字正则提取所有卡号，逗号/冒号/空格都不影响
+                val cards = Regex("\\d{8,20}").findAll(numbersPart).map { it.value }.toList()
                 if (cards.isEmpty()) {
                     send("请提供至少一个卡号，例如：\n批量获取imei 8986032548200686692，19912345678")
                     return true
