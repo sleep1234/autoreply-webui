@@ -100,8 +100,8 @@ object CtwingKeywordRouter {
                         sb.append("✅ 台州电信物联网服务工具\n")
                         sb.append("· 后台服务：${if (webViewAlive) "正常" else "异常（WebView 丢失）"}\n")
                         sb.append("· 登录态：${if (renewed) "正常（已重建）" else "重建失败"}\n")
-                        sb.append("· 旧 token：$oldToken\n")
-                        sb.append("· 新 token：$newToken\n")
+                        sb.append("· 旧 token：${maskToken(oldToken)}\n")
+                        sb.append("· 新 token：${maskToken(newToken)}\n")
                         sb.append("· 白名单：${if (whitelist.isEmpty()) "未启用（不回复任何人）" else "已启用（${whitelist.size} 个会话）"}")
                         if (whitelist.isNotEmpty()) {
                             for (e in whitelist) {
@@ -126,7 +126,7 @@ object CtwingKeywordRouter {
                 sb.append("✅ 台州电信物联网服务工具\n")
                 sb.append("· 后台服务：${if (webViewAlive) "正常" else "异常（WebView 丢失）"}\n")
                 sb.append("· 登录态：$tokenState\n")
-                sb.append("· token：${token ?: "（空）"}\n")
+                sb.append("· token：${maskToken(token)}\n")
                 sb.append("· 白名单：${if (whitelist.isEmpty()) "未启用（不回复任何人）" else "已启用（${whitelist.size} 个会话）"}")
                         if (whitelist.isNotEmpty()) {
                             for (e in whitelist) {
@@ -152,7 +152,7 @@ object CtwingKeywordRouter {
                 val newToken = NativeHttp.cachedToken
                 val sb = StringBuilder()
                 sb.append("✅ 续期完成\n")
-                sb.append("· token：${newToken ?: "（空）"}")
+                sb.append("· token：${maskToken(newToken)}")
                 if (oldToken != null && newToken != null && oldToken != newToken) {
                     sb.append("\n· 变化：${oldToken.take(8)}… → ${newToken.take(8)}…（已刷新）")
                 } else if (oldToken == newToken) {
@@ -708,5 +708,11 @@ object CtwingKeywordRouter {
                 "🔍 诊断结果：\n${json.take(500)}"
             }
         }
+    }
+
+    /** token 脱敏：只显示前 8 位，其余用 … 隐藏，避免回复里泄露登录凭据。 */
+    private fun maskToken(token: String?): String {
+        if (token.isNullOrBlank()) return "（空）"
+        return token.take(8) + "…（共 ${token.length} 位）"
     }
 }

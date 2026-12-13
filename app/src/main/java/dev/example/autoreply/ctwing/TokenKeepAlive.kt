@@ -23,7 +23,7 @@ object TokenKeepAlive {
 
     /** 上次成功刷新 token 的时间戳（毫秒）。 */
     @Volatile
-    private var lastRefreshAt = 0L
+    private var lastRefreshAt = System.currentTimeMillis()
 
     /** Start the keep-alive scheduler in the given [scope]. Idempotent. */
     fun start(scope: CoroutineScope) {
