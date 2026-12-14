@@ -14,7 +14,7 @@ import kotlinx.coroutines.withContext
  *
  *   查询 <iccid>              → card basic info
  *   诊断 <iccid>              → intelligent diagnosis
- *   重绑 <iccid> <imei>       → rebind operation
+ *   解绑 <卡号1>,<卡号2>   → unbind operation (batch-capable)
  *   查卡 <iccid>              → alias for 查询
  *
  * ICCID is 19-20 digits; IMEI is 15 digits. The router extracts these
@@ -31,7 +31,7 @@ object CtwingKeywordRouter {
     private val ACCESS_NUM_REGEX = Regex("\\d{8,14}")
     private val IMEI_REGEX = Regex("\\d{15}")
 
-    // 重绑幂等：记录最近重绑的卡号 → 提交时间戳（毫秒），30 秒窗口内不重复提交
+    // 解绑幂等：记录最近解绑的卡号 → 提交时间戳（毫秒），30 秒窗口内不重复提交
     private val recentRebind = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val REBIND_IDEMPOTENT_WINDOW_MS = 30_000L
 
@@ -52,9 +52,9 @@ object CtwingKeywordRouter {
         val lower = content.lowercase()
 
         // 命令容错：用 contains 而非 startsWith，支持「帮我查一下 8986...」「8986... 查询」等
-        // 但保持关键词优先级：重绑 > 诊断 > 查询，避免「查询」误匹配「重绑查询」
+        // 关键词优先级：解绑 > 批量获取imei > 诊断 > 查询
         val op = when {
-            lower.contains("重绑") || lower.contains("rebind") || lower.contains("解绑") -> "rebind"
+            lower.contains("解绑") -> "rebind"
             lower.contains("批量获取imei") || lower.contains("批量查imei") -> "batchimei"
             lower.contains("诊断") || lower.contains("diagnose") -> "diagnose"
             lower.contains("查询") || lower.contains("查卡") || lower.contains("query") -> "query"
@@ -178,6 +178,38 @@ object CtwingKeywordRouter {
             return true
         }
 
+        // ---- 解绑（自适应批量）：单个或多个卡号，逗号分隔 ----
+        if (op == "rebind") {
+            try {
+                val numbersPart = content.replaceFirst(
+                    Regex("解绑", RegexOption.IGNORE_CASE), "").trim()
+                val cards = Regex("\\d{8,20}").findAll(numbersPart).map { it.value }.toList()
+                if (cards.isEmpty()) {
+                    send("请提供至少一个卡号，例如：\n解绑 89860012345678901234，19912345678")
+                    return true
+                }
+                send("🔄 已收到 ${cards.size} 个号码，开始解绑…")
+                val results = mutableListOf<String>()
+                for (card in cards) {
+                    val label = idTypeLabel(card)
+                    try {
+                        val resultText = executeRebind(card)
+                        results.add("$card（$label） → $resultText")
+                    } catch (e: Exception) {
+                        XposedBridge.log("$TAG rebind $card failed: ${e.message}")
+                        results.add("$card（$label） → ❌ 解绑异常：${e.message}")
+                    }
+                }
+                val sb = StringBuilder()
+                sb.append("📱 解绑结果（共 ${cards.size} 个）\n")
+                results.forEach { sb.append("$it\n") }
+                send(sb.toString().trimEnd())
+            } catch (e: Exception) {
+                send("❌ 解绑失败：${e.message}")
+            }
+            return true
+        }
+
         // ---- 续期：强制重建 OAuth 换全新 token（不是温和续期） ----
         if (op == "renew") {
             val oldToken = NativeHttp.cachedToken
@@ -245,10 +277,6 @@ object CtwingKeywordRouter {
                     if (bestResp != null) send(formatDiagnosis(bestResp))
                     else send("⚠️ 诊断未完成，请稍后重试或发送「续期」刷新登录态")
                 }
-                "rebind" -> {
-                    val resultText = executeRebind(iccid)
-                    send("$resultText\n${idTypeLabel(iccid)}：$iccid")
-                }
             }
             } // withLock
             return true
@@ -263,7 +291,7 @@ object CtwingKeywordRouter {
     //  Formatting (best-effort; JSON structure is version-specific)
     // ------------------------------------------------------------------
 
-    /** 重绑卡号类型中文标签。 */
+    /** 解绑卡号类型中文标签。 */
     internal fun idTypeLabel(iccid: String): String = when (inferType(iccid)) {
         "msisdn" -> "接入号"
         "imsi" -> "IMSI"
@@ -271,7 +299,7 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * 重绑核心逻辑：幂等 → pullToken → ensureReady → submit → 解析。
+     * 解绑核心逻辑：幂等 → pullToken → ensureReady → submit → 解析。
      * 统一走 SPA service（sbu1 加密），不再有 NativeHttp 明文死路。
      */
     internal suspend fun executeRebind(iccid: String): String {
@@ -279,7 +307,7 @@ object CtwingKeywordRouter {
         val lastTs = recentRebind[iccid]
         val now = System.currentTimeMillis()
         if (lastTs != null && (now - lastTs) < REBIND_IDEMPOTENT_WINDOW_MS) {
-            return "⏳ $iccid 已提交重绑，请勿重复操作（${(REBIND_IDEMPOTENT_WINDOW_MS - (now - lastTs)) / 1000}s 后可重试）"
+            return "⏳ $iccid 已提交解绑，请勿重复操作（${(REBIND_IDEMPOTENT_WINDOW_MS - (now - lastTs)) / 1000}s 后可重试）"
         }
         CtwingFacade.pullTokenOrRebuild()
         val idType = inferType(iccid)
@@ -349,35 +377,35 @@ object CtwingKeywordRouter {
             when {
                 bcode == 401 -> {
                     recentRebind.remove(iccid)
-                    "⚠️ 重绑失败：登录已过期\n💡 请发送「续期」刷新后重试"
+                    "⚠️ 解绑失败：登录已过期\n💡 请发送「续期」刷新后重试"
                 }
                 bcode != 0 -> {
                     val msg = bj.optString("msg", "code=$bcode")
                     val isPermanent = isPermanentBusinessError(msg)
                     if (isPermanent) {
                         recentRebind[iccid] = System.currentTimeMillis()
-                        "❌ 重绑失败：$msg"
+                        "❌ 解绑失败：$msg"
                     } else {
                         recentRebind.remove(iccid)
-                        "❌ 重绑失败：$msg\n💡 请稍后重试"
+                        "❌ 解绑失败：$msg\n💡 请稍后重试"
                     }
                 }
                 opStatus.contains("成功") -> {
                     recentRebind[iccid] = System.currentTimeMillis()
-                    val sb = StringBuilder("✅ 机卡重绑成功")
+                    val sb = StringBuilder("✅ 解绑成功")
                     if (workId.isNotBlank()) sb.append("（工单：$workId）")
                     if (remark.isNotBlank()) sb.append("\n$remark")
                     sb.toString()
                 }
                 opStatus.contains("失败") -> {
                     recentRebind[iccid] = System.currentTimeMillis()
-                    val sb = StringBuilder("❌ 机卡重绑失败")
+                    val sb = StringBuilder("❌ 解绑失败")
                     if (remark.isNotBlank()) sb.append("：$remark")
                     sb.toString()
                 }
                 else -> {
                     recentRebind[iccid] = System.currentTimeMillis()
-                    val sb = StringBuilder("✅ 机卡重绑已提交")
+                    val sb = StringBuilder("✅ 解绑已提交")
                     if (workId.isNotBlank()) sb.append("（工单：$workId）")
                     sb.append("\n⏳ 处理结果请稍后查询")
                     sb.toString()
@@ -387,10 +415,10 @@ object CtwingKeywordRouter {
             XposedBridge.log("$TAG rebind parse failed: ${e.message}")
             if (raw.contains("\"code\":0")) {
                 recentRebind[iccid] = System.currentTimeMillis()
-                "✅ 机卡重绑已提交成功"
+                "✅ 解绑已提交成功"
             } else {
                 recentRebind.remove(iccid)
-                "⚠️ 重绑结果异常，请稍后重试"
+                "⚠️ 解绑结果异常，请稍后重试"
             }
         }
     }
@@ -429,7 +457,7 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * 判断重绑错误是否为「永久性业务错误」，即重试也不会改善。
+     * 判断解绑错误是否为「永久性业务错误」，即重试也不会改善。
      * 永久错误 → 保留幂等记录，防止用户无意义重复提交。
      * 临时错误（网络/超时/401）→ 清除幂等，允许立刻重试。
      */

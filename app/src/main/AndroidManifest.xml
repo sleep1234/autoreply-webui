@@ -9,7 +9,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="微信 CTWing 物联卡查询/诊断/重绑自动回复" />
+            android:value="微信 CTWing 物联卡查询/诊断/解绑自动回复" />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

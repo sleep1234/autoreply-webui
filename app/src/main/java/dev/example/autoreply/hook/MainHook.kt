@@ -189,7 +189,7 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
                     📋 可用命令：
                     · 查询 ICCID或接入号 — 查询卡片详情
                     · 诊断 ICCID或接入号 — 诊断卡片情况
-                    · 重绑 ICCID或接入号 — 机卡重绑
+                    · 解绑 ICCID或接入号 — 机卡解绑（支持批量逗号分隔）
                     
                     💡 使用方式：@我 + 命令，例如：
                     @我 查询 89860012345678901234
