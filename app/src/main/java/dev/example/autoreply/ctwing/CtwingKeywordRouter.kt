@@ -153,20 +153,18 @@ object CtwingKeywordRouter {
                     return true
                 }
                 send("🔄 正在批量获取 ${cards.size} 张卡的 IMEI…")
+                val token = NativeHttp.cachedToken
+                if (token.isNullOrBlank()) {
+                    send("⚠️ 无 token，请先发送「续期」刷新登录态")
+                    return true
+                }
                 val results = mutableListOf<String>()
                 for (card in cards) {
                     try {
-                        // basicInfo（轻量 HTTP GET，不需要 sbu1，但 cookie/Bearer 要在微信进程内）
-                        // 返回里有 bindImei/lastImei，queryCard（sbu1）没有这两个字段
-                        val token = NativeHttp.cachedToken
-                        if (token.isNullOrBlank()) {
-                            results.add("$card → 无token")
-                            continue
-                        }
                         val idType = inferType(card)
                         val body = NativeHttp.basicInfo(token, idType, card)
-                        val imei = extractImeiFromBasicInfo(body)
-                        results.add("$card → ${imei ?: "无IMEI"}")
+                        val pair = extractImeisFromBasicInfo(body)
+                        results.add("$card ${formatImeiPair(pair)}")
                     } catch (e: Exception) {
                         XposedBridge.log("$TAG batchimei $card failed: ${e.message}")
                         results.add("$card → 查询失败")
@@ -817,22 +815,43 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * 从 basicInfo 返回里提取 IMEI。返回结构：
-     * {"code":0,"data":{"custName":"...","bindImei":"8627...","lastImei":"8627..."}}
-     * 优先 lastImei（当前IMEI），回退 bindImei（绑定IMEI）。
+     * 从 basicInfo 返回里提取 (bindImei, lastImei) 双值。
+     * basicInfo 结构：{"code":0,"data":{"bindImei":"...","lastImei":"..."}}
+     * 两者都为空时才返回 null。
      */
-    private fun extractImeiFromBasicInfo(raw: String): String? {
+    private fun extractImeisFromBasicInfo(raw: String): Pair<String?, String?>? {
         return try {
             val root = org.json.JSONObject(raw)
             val data = root.optJSONObject("data") ?: return null
-            val last = data.optString("lastImei", "")
-            if (last.isNotBlank() && last != "null" && last != "-") return last
-            val bind = data.optString("bindImei", "")
-            if (bind.isNotBlank() && bind != "null" && bind != "-") return bind
-            null
+            val bind = data.optString("bindImei", "").takeIf { it.isNotBlank() && it != "null" && it != "-" }
+            val last = data.optString("lastImei", "").takeIf { it.isNotBlank() && it != "null" && it != "-" }
+            if (bind == null && last == null) null else Pair(bind, last)
         } catch (e: Exception) {
-            XposedBridge.log("$TAG extractImeiFromBasicInfo failed: ${e.message}")
+            XposedBridge.log("$TAG extractImeisFromBasicInfo failed: ${e.message}")
             null
+        }
+    }
+
+    /**
+     * 格式化 IMEI 对，返回单行或多行文本。
+     * pair 为 null 或两值皆空 → "无IMEI"
+     * 一致："→ 绑定/当前一致：xxx"
+     * 不一致："→ ⚠️ 设备已更换！需解绑后重绑\n   绑定IMEI：xxx\n   当前IMEI：yyy"
+     */
+    private fun formatImeiPair(pair: Pair<String?, String?>?): String {
+        if (pair == null) return "→ 无IMEI"
+        val bind = pair.first
+        val last = pair.second
+        return when {
+            bind != null && last != null && bind == last ->
+                "→ 绑定/当前一致：$bind"
+            bind != null && last != null ->
+                "→ ⚠️ 设备已更换！需解绑后重绑\n   绑定IMEI：$bind\n   当前IMEI：$last"
+            last != null ->
+                "→ 当前IMEI：$last"
+            bind != null ->
+                "→ 绑定IMEI：$bind"
+            else -> "→ 无IMEI"
         }
     }
 }
