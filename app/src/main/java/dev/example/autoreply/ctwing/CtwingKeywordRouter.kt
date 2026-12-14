@@ -156,12 +156,16 @@ object CtwingKeywordRouter {
                 val results = mutableListOf<String>()
                 for (card in cards) {
                     try {
-                        // 每张卡走 SPA sbu1 查询
-                        val raw = CtwingFacade.webViewMutex.withLock {
-                            CtwingFacade.callServiceAndWait("queryCard",
-                                org.json.JSONObject().apply { put("id", card) }.toString(), 30_000L)
+                        // basicInfo（轻量 HTTP GET，不需要 sbu1，但 cookie/Bearer 要在微信进程内）
+                        // 返回里有 bindImei/lastImei，queryCard（sbu1）没有这两个字段
+                        val token = NativeHttp.cachedToken
+                        if (token.isNullOrBlank()) {
+                            results.add("$card → 无token")
+                            continue
                         }
-                        val imei = raw?.let { extractImei(it) }
+                        val idType = inferType(card)
+                        val body = NativeHttp.basicInfo(token, idType, card)
+                        val imei = extractImeiFromBasicInfo(body)
                         results.add("$card → ${imei ?: "无IMEI"}")
                     } catch (e: Exception) {
                         XposedBridge.log("$TAG batchimei $card failed: ${e.message}")
@@ -813,38 +817,21 @@ object CtwingKeywordRouter {
     }
 
     /**
-     * 从查询返回里提取 IMEI。优先 machineRebind.lastImei（当前IMEI），
-     * 回退 machineRebind.bindImei（绑定IMEI）。查不到返回 null。
-     * 返回可能是 {body:"..."} 包装或直接 JSON，逐层剥离。
+     * 从 basicInfo 返回里提取 IMEI。返回结构：
+     * {"code":0,"data":{"custName":"...","bindImei":"8627...","lastImei":"8627..."}}
+     * 优先 lastImei（当前IMEI），回退 bindImei（绑定IMEI）。
      */
-    private fun extractImei(raw: String): String? {
+    private fun extractImeiFromBasicInfo(raw: String): String? {
         return try {
-            var json = raw.trim()
-            // 去掉可能的引号包裹 + 转义
-            if (json.startsWith("\"") && json.endsWith("\"")) {
-                json = json.substring(1, json.length - 1)
-            }
-            json = json.replace("\\\"", "\"")
-            val root = org.json.JSONObject(json)
-            // Sync-XHR 包装 {status, body:"{...}"}
-            val bodyStr = root.optString("body", "")
-            val data = if (bodyStr.isNotBlank() && bodyStr.length > 10) {
-                runCatching { org.json.JSONObject(bodyStr) }.getOrNull() ?: root
-            } else {
-                root
-            }
-            // 逐层找 machineRebind
-            val d = data.optJSONObject("data") ?: data
-            val mr = d.optJSONObject("machineRebind")
-            if (mr != null) {
-                val last = mr.optString("lastImei", "")
-                if (last.isNotBlank() && last != "null" && last != "-") return last
-                val bind = mr.optString("bindImei", "")
-                if (bind.isNotBlank() && bind != "null" && bind != "-") return bind
-            }
+            val root = org.json.JSONObject(raw)
+            val data = root.optJSONObject("data") ?: return null
+            val last = data.optString("lastImei", "")
+            if (last.isNotBlank() && last != "null" && last != "-") return last
+            val bind = data.optString("bindImei", "")
+            if (bind.isNotBlank() && bind != "null" && bind != "-") return bind
             null
         } catch (e: Exception) {
-            XposedBridge.log("$TAG extractImei failed: ${e.message}")
+            XposedBridge.log("$TAG extractImeiFromBasicInfo failed: ${e.message}")
             null
         }
     }
