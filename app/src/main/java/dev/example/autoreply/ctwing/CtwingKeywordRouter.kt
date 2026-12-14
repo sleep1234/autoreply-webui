@@ -25,12 +25,6 @@ object CtwingKeywordRouter {
 
     private const val TAG = "[CTWing-Router]"
 
-    // ICCID: 19-20 digits (starts with 89). Access number (接入号): shorter
-    // numeric account, typically 8-14 digits. IMEI: 15 digits.
-    private val ICCID_REGEX = Regex("\\d{19,20}")
-    private val ACCESS_NUM_REGEX = Regex("\\d{8,14}")
-    private val IMEI_REGEX = Regex("\\d{15}")
-
     // 解绑幂等：记录最近解绑的卡号 → 提交时间戳（毫秒），30 秒窗口内不重复提交
     private val recentRebind = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val REBIND_IDEMPOTENT_WINDOW_MS = 30_000L
@@ -244,12 +238,10 @@ object CtwingKeywordRouter {
             return true
         }
 
-        // The query API accepts two identifier types: ICCID (19-20 digits) or
-        // access number / 接入号 (8-14 digits). Prefer ICCID when both present.
-        val iccid = ICCID_REGEX.find(content)?.value
-            ?: ACCESS_NUM_REGEX.find(content)?.value
-        if (iccid == null) {
-            send("请提供卡号（ICCID 19-20 位，或接入号 8-14 位），例如：查询 89860012345678901234")
+        // 提取卡号（统一使用 parseCards 的精确匹配规则），查询/诊断只处理第一个
+        val card = parseCards(content).firstOrNull()
+        if (card == null) {
+            send("请提供卡号（ICCID 8986 开头 19 位，或接入号 1 开头 13 位），例如：查询 89860012345678901234")
             return true
         }
 
@@ -257,11 +249,10 @@ object CtwingKeywordRouter {
             CtwingFacade.webViewMutex.withLock {
             when (op) {
                 "query" -> {
-                    val idType = inferType(iccid)
+                    val idType = inferType(card)
                     // 走 SPA service（sbu1 加密参数），不再走 NativeHttp 明文 GET
                     val raw = CtwingFacade.callServiceAndWait("queryCard", 
-                        // 简单传 iccid，JS 侧自动推断 type
-                        org.json.JSONObject().apply { put("id", iccid) }.toString())
+                        org.json.JSONObject().apply { put("id", card) }.toString())
                     // 先检测业务错误（code!=0, data=null）——如"不在查询范围"
                     val errorMsg = raw?.let { extractQueryError(it) }
                     if (errorMsg != null) {
@@ -273,10 +264,10 @@ object CtwingKeywordRouter {
                     else send("⚠️ 查询未完成，请稍后重试或发送「续期」刷新登录态")
                 }
                 "diagnose" -> {
-                    val idType = inferType(iccid)
+                    val idType = inferType(card)
                     // 走 SPA service（sbu1 加密参数）
                     val raw = CtwingFacade.callServiceAndWait("diagnoseCard",
-                        org.json.JSONObject().apply { put("id", iccid) }.toString())
+                        org.json.JSONObject().apply { put("id", card) }.toString())
                     val errorMsg = raw?.let { extractQueryError(it) }
                     if (errorMsg != null) {
                         send("⚠️ 诊断失败：$errorMsg")
