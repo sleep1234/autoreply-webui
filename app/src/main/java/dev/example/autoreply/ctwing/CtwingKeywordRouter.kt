@@ -838,9 +838,9 @@ object CtwingKeywordRouter {
             val mr = d.optJSONObject("machineRebind")
             if (mr != null) {
                 val last = mr.optString("lastImei", "")
-                if (last.isNotBlank() && last != "null") return last
+                if (last.isNotBlank() && last != "null" && last != "-") return last
                 val bind = mr.optString("bindImei", "")
-                if (bind.isNotBlank() && bind != "null") return bind
+                if (bind.isNotBlank() && bind != "null" && bind != "-") return bind
             }
             null
         } catch (e: Exception) {
