@@ -163,6 +163,12 @@ object CtwingKeywordRouter {
                     try {
                         val idType = inferType(card)
                         val body = NativeHttp.basicInfo(token, idType, card)
+                        // 先检查 API 级错误（code!=0 且有 msg），不混淆为"无IMEI"
+                        val apiError = checkApiError(body)
+                        if (apiError != null) {
+                            results.add("$card → ❌ $apiError")
+                            continue
+                        }
                         val pair = extractImeisFromBasicInfo(body)
                         results.add("$card ${formatImeiPair(pair)}")
                     } catch (e: Exception) {
@@ -812,6 +818,23 @@ object CtwingKeywordRouter {
         return (iccidMatches + accessMatches)
             .sortedBy { it.range.first }
             .map { it.value }
+    }
+
+    /**
+     * 检查 basicInfo 返回的 API 级错误（code!=0）。
+     * 返回错误消息字符串；无错误（code=0 或缺 code 字段）返回 null。
+     */
+    private fun checkApiError(raw: String): String? {
+        return try {
+            val root = org.json.JSONObject(raw)
+            val code = root.optInt("code", 0)
+            if (code != 0) {
+                val msg = root.optString("msg", "code=$code")
+                msg.ifBlank { "code=$code" }
+            } else null
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /**
