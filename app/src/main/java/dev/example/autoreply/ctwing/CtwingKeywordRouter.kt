@@ -192,6 +192,15 @@ object CtwingKeywordRouter {
                     return true
                 }
                 send("🔄 已收到 ${cards.size} 个号码，开始解绑…")
+                // ★ 前置 token 续期（不占 webViewMutex）：避免在 executeRebind 内部
+                //   pullTokenOrRebuild 发现 token 过期 → 走完整 rebuild(40-60s) 持锁，
+                //   把续期等其他命令全部堵死。现在 Batch 入口统一续一次，后面每张卡直接提。
+                val tokenOk = quickTokenCheck()
+                if (!tokenOk) {
+                    send("🔄 登录态已过期，正在刷新…")
+                    CtwingFacade.forceRebuild(40_000L)
+                    CtwingFacade.pullToken()
+                }
                 val results = mutableListOf<String>()
                 for (card in cards) {
                     val label = idTypeLabel(card)
@@ -318,7 +327,6 @@ object CtwingKeywordRouter {
         if (lastTs != null && (now - lastTs) < REBIND_IDEMPOTENT_WINDOW_MS) {
             return "⏳ $iccid 已提交解绑，请勿重复操作（${(REBIND_IDEMPOTENT_WINDOW_MS - (now - lastTs)) / 1000}s 后可重试）"
         }
-        CtwingFacade.pullTokenOrRebuild()
         val idType = inferType(iccid)
         val payload = org.json.JSONObject().apply {
             put("type", idType)
@@ -334,17 +342,8 @@ object CtwingKeywordRouter {
         }.toString()
         XposedBridge.log("$TAG operationCommit: $payload")
 
-        // callServiceAndWait 内部有 ensureReady，不在外面再调（避免重复注入）
-        var raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
-
-        // 401 token 过期：强制重建 OAuth 换新 token，重新提交一次
-        if (raw.contains("\"code\":401")) {
-            XposedBridge.log("$TAG rebind: 401, force rebuild + retry")
-            recentRebind.remove(iccid)
-            CtwingFacade.forceRebuild(40_000L)
-            CtwingFacade.pullToken()
-            raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
-        }
+        // callServiceAndWait 内部有 ensureReady
+        val raw = CtwingFacade.callServiceAndWait("operationCommit", payload, 15_000L)
 
         XposedBridge.log("$TAG rebind raw(${raw.length}): ${raw.take(600)}")
         return try {
@@ -818,6 +817,22 @@ object CtwingKeywordRouter {
         return (iccidMatches + accessMatches)
             .sortedBy { it.range.first }
             .map { it.value }
+    }
+
+    /**
+     * 轻量 token 探活：用缓存 token 调一次 basicInfo，返回是否有效。
+     * 不走 WebView / webViewMutex，纯 HTTP GET，最快 ~1s。
+     * 用 selfCheckCard 作为探活卡号。
+     */
+    private suspend fun quickTokenCheck(): Boolean {
+        val token = NativeHttp.cachedToken
+        if (token.isNullOrBlank()) return false
+        return runCatching {
+            val card = CtwingFacade.selfCheckCard
+            val idType = inferType(card)
+            val body = NativeHttp.basicInfo(token, idType, card)
+            !body.contains("\"code\":401") && !body.contains("账号未登录")
+        }.getOrDefault(false)
     }
 
     /**
