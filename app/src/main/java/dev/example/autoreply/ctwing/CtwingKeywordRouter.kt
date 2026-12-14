@@ -270,17 +270,21 @@ object CtwingKeywordRouter {
                 }
                 "diagnose" -> {
                     val idType = inferType(card)
-                    // 走 SPA service（sbu1 加密参数）
-                    val raw = CtwingFacade.callServiceAndWait("diagnoseCard",
-                        org.json.JSONObject().apply { put("id", card) }.toString())
-                    val errorMsg = raw?.let { extractQueryError(it) }
+                    // 走 NativeHttp GET（intelligentDiagnosis），跟 basicInfo 一样。
+                    // SPA service intelegenceDiagnose 从未真正返回过数据
+                    // （之前"成功"是串扰 bug 拿到了解绑结果，mutex 修好后暴露）。
+                    val token = NativeHttp.cachedToken
+                    if (token.isNullOrBlank()) {
+                        send("⚠️ 无 token，请先发送「续期」刷新登录态")
+                        return@withLock
+                    }
+                    val body = NativeHttp.diagnose(token, idType, card)
+                    val errorMsg = checkApiError(body)
                     if (errorMsg != null) {
                         send("⚠️ 诊断失败：$errorMsg")
                         return@withLock
                     }
-                    val bestResp = raw?.let { extractBestResponse(it) }
-                    if (bestResp != null) send(formatDiagnosis(bestResp))
-                    else send("⚠️ 诊断未完成，请稍后重试或发送「续期」刷新登录态")
+                    send(formatDiagnosis(body))
                 }
             }
             } // withLock
