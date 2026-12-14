@@ -146,8 +146,8 @@ object CtwingKeywordRouter {
             try {
                 val numbersPart = content.replaceFirst(
                     Regex("批量获取imei|批量查imei", RegexOption.IGNORE_CASE), "").trim()
-                // 直接用数字正则提取所有卡号，逗号/冒号/空格都不影响
-                val cards = Regex("\\d{8,20}").findAll(numbersPart).map { it.value }.toList()
+                // 按分隔符分段，每段取第一个卡号（避免长数字串重叠匹配）
+                val cards = parseCards(numbersPart)
                 if (cards.isEmpty()) {
                     send("请提供至少一个卡号，例如：\n批量获取imei 8986032548200686692，19912345678")
                     return true
@@ -183,7 +183,8 @@ object CtwingKeywordRouter {
             try {
                 val numbersPart = content.replaceFirst(
                     Regex("解绑", RegexOption.IGNORE_CASE), "").trim()
-                val cards = Regex("\\d{8,20}").findAll(numbersPart).map { it.value }.toList()
+                // 按分隔符分段，每段取第一个卡号（避免长数字串重叠匹配）
+                val cards = parseCards(numbersPart)
                 if (cards.isEmpty()) {
                     send("请提供至少一个卡号，例如：\n解绑 89860012345678901234，19912345678")
                     return true
@@ -432,9 +433,12 @@ object CtwingKeywordRouter {
         var normalized = id
         if (normalized.length == 20 && normalized[0] == '8') normalized = normalized.substring(0, 19)
         return when {
-            Regex("^1[0-9]{10,12}$").matches(normalized) -> "msisdn"
+            // 接入号：1 开头，恰好 13 位
+            normalized.length == 13 && normalized[0] == '1' -> "msisdn"
+            // ICCID：8986 开头，恰好 19 位
+            normalized.length == 19 && normalized.startsWith("8986") -> "iccid"
             Regex("^\\d{15}$").matches(normalized) -> "imsi"
-            else -> "iccid"
+            else -> "iccid" // fallback
         }
     }
 
@@ -780,6 +784,32 @@ object CtwingKeywordRouter {
     private fun maskToken(token: String?): String {
         if (token.isNullOrBlank()) return "（空）"
         return token.take(8) + "…（共 ${token.length} 位）"
+    }
+
+    /**
+     * 从文本里提取所有卡号。顺序保持输入顺序。
+     *
+     * 硬规则（无须分隔符，直接用特征精确匹配）：
+     *   ICCID：  8986 开头，19 位（纯号段）或 20 位（含末位校验码）→ Regex("8986\\d{15,16}")
+     *   接入号： 1    开头，恰好 13 位 → Regex("1\\d{12}")
+     *
+     * 先挖出所有 ICCID 并记录占位区间，再扫接入号时跳过已被 ICCID 覆盖的区域。
+     */
+    private fun parseCards(text: String): List<String> {
+        val iccidPattern = Regex("8986\\d{15,16}")
+        val accessPattern = Regex("1\\d{12}")
+
+        val iccidMatches = iccidPattern.findAll(text).toList()
+        val iccidRanges = iccidMatches.map { it.range }.toSet()
+
+        val accessMatches = accessPattern.findAll(text)
+            .filter { m -> iccidRanges.none { r -> m.range.first >= r.first && m.range.last <= r.last } }
+            .toList()
+
+        // 按出现顺序合并
+        return (iccidMatches + accessMatches)
+            .sortedBy { it.range.first }
+            .map { it.value }
     }
 
     /**
