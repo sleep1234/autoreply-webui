@@ -196,7 +196,12 @@ object CtwingKeywordRouter {
                 for (card in cards) {
                     val label = idTypeLabel(card)
                     try {
-                        val resultText = executeRebind(card)
+                        // 必须走 webViewMutex：operationCommit 和 queryCard/diagnoseCard
+                        // 共用一个 WebView + 同一个全局变量 window.__dshResult，
+                        // 不互斥会串扰（诊断拿到解绑的结果）。bug 复现于 2026-12-14。
+                        val resultText = CtwingFacade.webViewMutex.withLock {
+                            executeRebind(card)
+                        }
                         results.add("$card（$label） → $resultText")
                     } catch (e: Exception) {
                         XposedBridge.log("$TAG rebind $card failed: ${e.message}")
