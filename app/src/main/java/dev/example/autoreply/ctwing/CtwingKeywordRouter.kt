@@ -790,13 +790,13 @@ object CtwingKeywordRouter {
      * 从文本里提取所有卡号。顺序保持输入顺序。
      *
      * 硬规则（无须分隔符，直接用特征精确匹配）：
-     *   ICCID：  8986 开头，19 位（纯号段）或 20 位（含末位校验码）→ Regex("8986\\d{15,16}")
+     *   ICCID：  8986 开头，恰好 19 位 → Regex("8986\\d{15}")
      *   接入号： 1    开头，恰好 13 位 → Regex("1\\d{12}")
      *
      * 先挖出所有 ICCID 并记录占位区间，再扫接入号时跳过已被 ICCID 覆盖的区域。
      */
     private fun parseCards(text: String): List<String> {
-        val iccidPattern = Regex("8986\\d{15,16}")
+        val iccidPattern = Regex("8986\\d{15}")
         val accessPattern = Regex("1\\d{12}")
 
         val iccidMatches = iccidPattern.findAll(text).toList()
