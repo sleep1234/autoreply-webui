@@ -33,6 +33,10 @@ git push   # remote 已内嵌 token，直接推
 | ADB | `127.0.0.1:5555`，经常掉 |
 | KernelSU | 已 root，`su -c` 可用 |
 
+### 模块装在哪
+
+**双开微信（user 999）**，不是主空间。主空间微信（user 0）只用于日常，模块不回复。
+
 ### ADB 速修
 
 ```bash
@@ -42,21 +46,47 @@ adb connect 127.0.0.1:5555
 adb shell "su -c 'setprop persist.adb.tcp.port 5555'"
 ```
 
-### 安装 APK
+### 安装 APK 并重启双开微信
+
+**绝对不要**用 `adb install` + `am force-stop` 那套——那只能操作主空间。双开微信必须：
+
+1. 用手机自己的 curl 下载 artifact（本机网络到 GitHub 很慢，手机走 V2Ray 快得多）：
+   ```bash
+   adb -s 127.0.0.1:5555 shell "su -c 'curl -sL --retry 3 -o /data/local/tmp/app.apk \"GH_ARTIFACT_URL\" -H \"Authorization: token xxx\"'"
+   ```
+
+2. 解压 artifact zip 并用 pm 安装（设备内路径，不用 adb install）：
+   ```bash
+   adb -s 127.0.0.1:5555 shell "su -c 'cd /data/local/tmp && unzip -o app.apk -d apk-out/ && pm install -r apk-out/app-debug.apk'"
+   ```
+
+3. 杀双开微信所有进程（`am force-stop --user 999` 在 Xiaomi 上 Failed transaction，只能用 kill）：
+   ```bash
+   root_exec: for p in $(ps -A -o PID,USER | grep 'u999' | grep mm | awk '{print $1}'); do kill -9 $p; done
+   ```
+
+4. 等 5 秒后触发启动：
+   ```bash
+   root_exec: am start --user 999 -n com.tencent.mm/.ui.LauncherUI
+   ```
+   `am start` 会报 Failed transaction 但进程实际起来了，稍等即可。
+
+### 看日志（必须用 root_exec！）
+
+模块**没有**单独日志文件。全部通过 `XposedBridge.log("[...]")` 打到 logcat（tag = `LSPosedFramework`）。
+
+⚠️ **adb shell su -c + logcat 经常超时**（logcat -d 在无过滤时 dump 全部缓冲区太慢）。
+**正确做法：用 `root_exec` 直接读，加 `-t` 限制行数。**
 
 ```bash
-adb install -r app-debug.apk
-adb shell am force-stop com.tencent.mm
-adb shell am start -n com.tencent.mm/.ui.LauncherUI
+# 正确：root_exec + -t 限制
+root_exec: logcat -d -t 2000 2>&1 | grep "AutoReply" | tail -60
+
+# 错误：adb shell su -c 无 -t（会超时）
+# 错误：不加 grep 过滤直接 grep 全量（也会超时）
 ```
 
-### 看日志
-
-模块**没有**单独日志文件。全部通过 `XposedBridge.log("[CTWing-...]")` 打到 logcat（tag = `LSPosedFramework`）。
-
-```bash
-adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LSPosedFramework.*AutoReply|NativeHttp\" | tail -100'"
-```
+如果 root_exec 仍超时，缩小 `-t` 值（500/1000），或仅 grep 关键进程 PID。
 
 ### 架构快照（2026-12-15）
 
@@ -83,6 +113,11 @@ adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LS
 
 解析时必须先 `root.getJSONObject("data")` 再读字段——`simBasicInfoRespVO` 不在根级别。
 
+**formatDiagnosis 显示规则（2026-12-15 已修）**：
+- 图标：优先 `status`（绿色✅/红色❌/橙色⚠️），空则看 `conclusion` 关键词（正常/成功/在用/未断网→✅，失败/异常/未知/过期→⚠️）
+- judgment：`<br/>` 拆行后，`key：value` 空值/0/null/- 的行跳过（达量断网有一堆空字段）
+- 「黑名单限制：已订购」保持 `·`（用户确认不改）
+
 ### 网络陷阱
 
 - 手机上同时存在 Clash（7890）和 V2Ray（10808）两种代理
@@ -96,6 +131,8 @@ adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LS
 - 偷取 WebView 后**绝不能** finish/finishAndRemoveTask/moveTaskToBack 宿主 Activity（会断 X5 binder → evaluateJavascript 回调超时）
 - Token 缓存于 `{dataDir}/dsh_ctwing_bundles/ctwing_token.json`
 - `forceRebuild` 现在调用 `waitForSpaReady(wv, timeoutMs)`，不再盲等 8s
+- 覆盖安装 APK 后双开微信必须**彻底杀进程重启**（kill -9 所有 u999 的 mm 进程），否则消息捕获 hook 不生效（handleLoadPackage 只在进程首次创建时触发）
+- 本机网络到 GitHub 慢（~11KB/s），手机走 V2Ray 下载快得多 → artifact 下载统一用手机的 curl
 
 ### 系统 JAVA_HOME
 
@@ -341,4 +378,4 @@ git add -A && git commit -m "fix: xxx"
 git push
 ```
 
-> 文档最后更新：2026-12-15（新增 diagnose 修复、解绑死锁修复、parseCards 归一化、速查区强化）
+> 文档最后更新：2026-12-15（新增 diagnose 修复、解绑死锁修复、parseCards 归一化、速查区强化；双开微信安装/重启流程 + root_exec 读日志 + 诊断显示规则）
