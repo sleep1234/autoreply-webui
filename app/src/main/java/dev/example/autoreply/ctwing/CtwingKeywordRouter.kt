@@ -572,9 +572,12 @@ object CtwingKeywordRouter {
                     for (j in 0 until arr.length()) {
                         val item = arr.optJSONObject(j) ?: continue
                         val concl = item.optString("operatorDefinitionStatusName", item.optString("conclusion", ""))
-                        if (concl.isNotBlank()) items.add(concl)
+                        if (concl.isNotBlank()) {
+                            val icon = inferIcon(item.optString("status", ""), concl)
+                            items.add("$icon$concl")
+                        }
                     }
-                    if (items.isNotEmpty()) sb.append("SIM状态：${items.joinToString("；")}\n")
+                    if (items.isNotEmpty()) sb.append("${items.joinToString("；")}\n")
                 }
             }
 
