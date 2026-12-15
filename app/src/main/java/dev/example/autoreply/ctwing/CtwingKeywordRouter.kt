@@ -690,7 +690,9 @@ object CtwingKeywordRouter {
         XposedBridge.log("$TAG formatDiagnosis input(${json.length}): ${json.take(800)}")
         if (isCiphertext(json)) return "⚠️ 诊断结果返回密文，尚未解密。"
         return runCatching {
-            val data = org.json.JSONObject(json)
+            val root = org.json.JSONObject(json)
+            // 诊断 API 返回 {"code":0, "data":{...}}，先提取 data
+            val data = if (root.has("data")) root.getJSONObject("data") else root
             val sb = StringBuilder()
 
             // ---- header: 基础信息在 simBasicInfoRespVO 里 ----
