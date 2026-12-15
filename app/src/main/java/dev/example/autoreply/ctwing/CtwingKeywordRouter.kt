@@ -574,7 +574,7 @@ object CtwingKeywordRouter {
                         val concl = item.optString("operatorDefinitionStatusName", item.optString("conclusion", ""))
                         if (concl.isNotBlank()) {
                             val icon = inferIcon(item.optString("status", ""), concl)
-                            items.add("$icon$concl")
+                            items.add("$concl $icon")
                         }
                     }
                     if (items.isNotEmpty()) sb.append("${items.joinToString("；")}\n")
@@ -774,7 +774,7 @@ object CtwingKeywordRouter {
                 hasDiag = true
                 val icon = inferIcon(item.optString("status", ""), item.optString("conclusion", ""))
                 val conclusion = item.optString("conclusion", "—")
-                sb.append("$icon $project：$conclusion\n")
+                sb.append("$project：$conclusion $icon\n")
                 val judgment = item.optString("judgment", "")
                 if (judgment.isNotBlank() && judgment != "0" && judgment != "null") {
                     appendJudgment(judgment, sb)
@@ -794,7 +794,7 @@ object CtwingKeywordRouter {
                     hasDiag = true
                     val icon = inferIcon(item.optString("status", ""), item.optString("conclusion", ""))
                     val conclusion = item.optString("operatorDefinitionStatusName", item.optString("conclusion", "—"))
-                    sb.append("$icon $project：$conclusion\n")
+                    sb.append("$project：$conclusion $icon\n")
                     val judgment = item.optString("judgment", "")
                     if (judgment.isNotBlank() && judgment != "0" && judgment != "null") {
                         appendJudgment(judgment, sb)
