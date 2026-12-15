@@ -660,11 +660,24 @@ object CtwingKeywordRouter {
         wrapLongValue(label, value, sb)
     }
 
-    /** 诊断项 judgment：<br/> 直接换行，分号两两一行。 */
+    /** 诊断图标：优先看 status，status 为空则通过 conclusion 关键字推断。 */
+    private fun inferIcon(status: String, conclusion: String): String {
+        return when {
+            status == "绿色" -> "✅"
+            status == "红色" -> "❌"
+            status == "橙色" -> "⚠️"
+            // ── status 无值 → conclusion 兜底 ──
+            conclusion.contains("正常") || conclusion.contains("成功")
+                || conclusion.contains("在用") || conclusion.contains("未断网") -> "✅"
+            conclusion.contains("失败") || conclusion.contains("异常")
+                || conclusion.contains("未知") || conclusion.contains("过期") -> "⚠️"
+            else -> "·"
+        }
+    }
+
+    /** 诊断项 judgment：<br/> 拆行；空值的 key:value 行跳过（达量断网等有一堆空字段）。 */
     private fun appendJudgment(text: String, sb: StringBuilder) {
-        // 1. <br/> / <br> → 真实换行（每条信息一行）
         val withNewlines = text.replace("<br/>", "\n").replace("<br>", "\n")
-        // 2. 逐行处理：行内若还含分号，再两两一组拆分
         for (rawLine in withNewlines.split("\n")) {
             val lineText = rawLine.trim()
             if (lineText.isBlank()) continue
@@ -681,7 +694,16 @@ object CtwingKeywordRouter {
                     }
                 }
             } else {
-                sb.append("  $lineText\n")
+                // key：value 格式——值为空/0/null/- 就跳过，避免洪水般的空行
+                val kv = lineText.split("：", limit = 2)
+                if (kv.size == 2) {
+                    val v = kv[1].trim()
+                    if (v.isNotBlank() && v != "null" && v != "0" && v != "-") {
+                        sb.append("  $lineText\n")
+                    }
+                } else {
+                    sb.append("  $lineText\n")
+                }
             }
         }
     }
@@ -713,12 +735,7 @@ object CtwingKeywordRouter {
                 val project = item.optString("project", "")
                 if (project.isBlank()) continue
                 hasDiag = true
-                val icon = when (item.optString("status", "")) {
-                    "绿色" -> "✅"
-                    "红色" -> "❌"
-                    "橙色" -> "⚠️"
-                    else -> "·"
-                }
+                val icon = inferIcon(item.optString("status", ""), item.optString("conclusion", ""))
                 val conclusion = item.optString("conclusion", "—")
                 sb.append("$icon $project：$conclusion\n")
                 val judgment = item.optString("judgment", "")
@@ -738,12 +755,7 @@ object CtwingKeywordRouter {
                     val project = item.optString("project", "")
                     if (project.isBlank()) continue
                     hasDiag = true
-                    val icon = when (item.optString("status", "")) {
-                        "绿色" -> "✅"
-                        "红色" -> "❌"
-                        "橙色" -> "⚠️"
-                        else -> "·"
-                    }
+                    val icon = inferIcon(item.optString("status", ""), item.optString("conclusion", ""))
                     val conclusion = item.optString("operatorDefinitionStatusName", item.optString("conclusion", "—"))
                     sb.append("$icon $project：$conclusion\n")
                     val judgment = item.optString("judgment", "")
