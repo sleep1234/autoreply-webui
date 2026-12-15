@@ -1,5 +1,64 @@
 # 台州电信物联网服务工具 — 开发复盘与经验总结
 
+> **每次开工先读本速查区，别凭记忆猜。**
+
+## ⚡ 速查区（必读）
+
+### 构建与部署（唯一正确方式）
+
+**云编译**：本地不直接 build。改完代码 → git commit → git push → GitHub Actions 自动出 APK。
+
+```bash
+cd /root/workspace/autoreply-webui
+git add -A && git commit -m "fix: xxx"
+# 推送用带 token 的 remote（已配好，直接 push 即可）
+git push
+```
+
+- GitHub: `sleep1234/autoreply-webui`
+- 推送账号已内嵌 token：`https://sleep1234:<token>@github.com/...`（remote 已设置，别改）
+- workflow: `.github/workflows/build.yml`（JDK 17 + android-35，push 即触发）
+- 产物：Actions 页面 → `app-debug-apk` artifact
+
+### 真机 / 环境
+
+| 项 | 值 |
+|----|----|
+| 设备 | haotian 2410DPN6CC，小米 14 Pro |
+| 微信 | 8.0.76 双开，user 999，包名 `com.tencent.mm`（双开数据在 `/data/user/999/com.tencent.mm`）|
+| 模块 | `dev.example.autoreply`，LSPosed 挂到微信 |
+| 自聊 wxid | `wxid_ds691p7o98fg21`（昵称 Trunk）|
+| ADB | `127.0.0.1:5555`（经常掉，掉线先 `adb connect 127.0.0.1:5555`；再不行 root 里 `setprop persist.adb.tcp.port 5555`）|
+| 装 APK | `adb install -r app-debug.apk`，然后 force-stop 微信再启动 |
+
+### 看日志（模块日志在 logcat，不在文件）
+
+```bash
+adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LSPosedFramework.*AutoReply|NativeHttp\" | tail -80'"
+```
+
+模块没有单独的日志文件，全靠 `XposedBridge.log("[CTWing-...]")` 打到 logcat（tag=LSPosedFramework）。
+
+### 当前架构（2026-12-15 快照）
+
+- **查询/解绑**：SPA service（`callServiceAndWait`，走 WebView，加 `webViewMutex`）
+- **诊断/批量IMEI/状态探活**：`NativeHttp` HTTP GET（`intelligentDiagnosis` / `basicInfo`）
+- **解绑前置**：`quickTokenCheck()` 在 mutex 外做 basicInfo 探活，token 失效先 `forceRebuild`，避免长重建占着 mutex 卡死其它命令
+- **卡号提取**：统一 `parseCards()`，ICCID=`8986\d{15}`，接入号=`1\d{12}`
+- **诊断返回结构**：`{"code":0,"data":{simBasicInfoRespVO,scardMainStatusDOS,...}}`，解析必须先取 `data` 再读字段
+
+### 网络陷阱
+
+- 手机上有 Clash（com.follow.clash，7890）和 V2Ray（free.v2ray.proxy.VPN.fdroid，10808）两种代理。
+- CTWing 国内域名必须走 DIRECT。Clash 的 `GEOSITE,cn` 覆盖不到 `ctwing.cn`，会走节点→慢 8s；V2Ray 会把国内 IP 直连→正常。用户现用 V2Ray。
+- 判断是否代理卡慢：`adb shell "su -c 'curl -x http://127.0.0.1:7890 -w ... https://tywlonestop.ctwing.cn:8081/'"` 看耗时。
+
+### 已知未解决问题
+
+- **CTWing 回复有人工延迟 2~5s**（MainHook.kt 第 176 行 `(2_000L..5_000L).random()`），对所有命令生效，用户可能想删但尚未定案。
+
+---
+
 > 2026-09-30 原始记录 | 2026-12-05 更新：sbu1 加密通道已全面替换 NativeHttp 明文方案
 >
 > ⚠️ 下方历史记录中，条目 1/7/18 涉及的 NativeHttp/XHR 分支已废弃。
