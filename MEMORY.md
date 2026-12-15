@@ -1,68 +1,110 @@
-# 台州电信物联网服务工具 — 开发复盘与经验总结
+# 台州电信物联网服务工具 — 项目记忆文档
 
-> **每次开工先读本速查区，别凭记忆猜。**
+> **⚠️ 每次开工第一件事：读本文的「速查区」。不要凭记忆猜。**
 
-## ⚡ 速查区（必读）
+---
 
-### 构建与部署（唯一正确方式）
+## ⚡ 速查区
 
-**云编译**：本地不直接 build。改完代码 → git commit → git push → GitHub Actions 自动出 APK。
+### 构建与部署（唯一正确方式：云编译）
+
+本地不直接 build。改完代码 → commit → push → GitHub Actions 自动出 APK。
 
 ```bash
 cd /root/workspace/autoreply-webui
-git add -A && git commit -m "fix: xxx"
-# 推送用带 token 的 remote（已配好，直接 push 即可）
-git push
+git add -A && git commit -m "fix: <what>"
+git push   # remote 已内嵌 token，直接推
 ```
 
-- GitHub: `sleep1234/autoreply-webui`
-- 推送账号已内嵌 token：`https://sleep1234:<token>@github.com/...`（remote 已设置，别改）
-- workflow: `.github/workflows/build.yml`（JDK 17 + android-35，push 即触发）
-- 产物：Actions 页面 → `app-debug-apk` artifact
+- 仓库：`sleep1234/autoreply-webui`，master 分支
+- remote：`https://sleep1234:<token>@github.com/sleep1234/autoreply-webui.git`
+- workflow：`.github/workflows/build.yml`（JDK 17、android-35、push 触发）
+- 产物：Actions → Artifacts → `app-debug-apk`
 
 ### 真机 / 环境
 
 | 项 | 值 |
 |----|----|
-| 设备 | haotian 2410DPN6CC，小米 14 Pro |
-| 微信 | 8.0.76 双开，user 999，包名 `com.tencent.mm`（双开数据在 `/data/user/999/com.tencent.mm`）|
-| 模块 | `dev.example.autoreply`，LSPosed 挂到微信 |
+| 设备 | haotian Xiaomi 14 Pro（2410DPN6CC）|
+| 微信主包名 | `com.tencent.mm` |
+| 双开微信 | user 999，数据在 `/data/user/999/com.tencent.mm` |
+| 模块包名 | `dev.example.autoreply`，LSPosed 挂到微信 |
 | 自聊 wxid | `wxid_ds691p7o98fg21`（昵称 Trunk）|
-| ADB | `127.0.0.1:5555`（经常掉，掉线先 `adb connect 127.0.0.1:5555`；再不行 root 里 `setprop persist.adb.tcp.port 5555`）|
-| 装 APK | `adb install -r app-debug.apk`，然后 force-stop 微信再启动 |
+| ADB | `127.0.0.1:5555`，经常掉 |
+| KernelSU | 已 root，`su -c` 可用 |
 
-### 看日志（模块日志在 logcat，不在文件）
+### ADB 速修
 
 ```bash
-adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LSPosedFramework.*AutoReply|NativeHttp\" | tail -80'"
+# 断连第一步
+adb connect 127.0.0.1:5555
+# 连不上才用 root
+adb shell "su -c 'setprop persist.adb.tcp.port 5555'"
 ```
 
-模块没有单独的日志文件，全靠 `XposedBridge.log("[CTWing-...]")` 打到 logcat（tag=LSPosedFramework）。
+### 安装 APK
 
-### 当前架构（2026-12-15 快照）
+```bash
+adb install -r app-debug.apk
+adb shell am force-stop com.tencent.mm
+adb shell am start -n com.tencent.mm/.ui.LauncherUI
+```
 
-- **查询/解绑**：SPA service（`callServiceAndWait`，走 WebView，加 `webViewMutex`）
-- **诊断/批量IMEI/状态探活**：`NativeHttp` HTTP GET（`intelligentDiagnosis` / `basicInfo`）
-- **解绑前置**：`quickTokenCheck()` 在 mutex 外做 basicInfo 探活，token 失效先 `forceRebuild`，避免长重建占着 mutex 卡死其它命令
-- **卡号提取**：统一 `parseCards()`，ICCID=`8986\d{15}`，接入号=`1\d{12}`
-- **诊断返回结构**：`{"code":0,"data":{simBasicInfoRespVO,scardMainStatusDOS,...}}`，解析必须先取 `data` 再读字段
+### 看日志
+
+模块**没有**单独日志文件。全部通过 `XposedBridge.log("[CTWing-...]")` 打到 logcat（tag = `LSPosedFramework`）。
+
+```bash
+adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LSPosedFramework.*AutoReply|NativeHttp\" | tail -100'"
+```
+
+### 架构快照（2026-12-15）
+
+| 操作 | 通道 | 说明 |
+|------|------|------|
+| 查询 | SPA `callServiceAndWait("queryCard")` | WebView，走 `webViewMutex` |
+| 解绑 | SPA `callServiceAndWait("operationCommit")` | WebView，走 `webViewMutex` |
+| 解绑前置 | `quickTokenCheck()` → NativeHttp `basicInfo` | **在 mutex 外**先探活，token 过期就 `forceRebuild` |
+| 诊断 | `NativeHttp.diagnose()` | HTTP GET `intelligentDiagnosis` |
+| 批量 IMEI | `NativeHttp.batchBasicInfo()` | HTTP GET `basicInfo` 逐张查 |
+| 状态自检 | `NativeHttp.basicInfo()` | 真实验证 token |
+| 续期 | `forceRebuild()` + `pullToken()` | 强制 OAuth 重建 |
+
+**核心原则**：
+- GET 走 NativeHttp 直连（无 CSRF），POST 走 WebView（浏览器内核自带 CSRF token）
+- 解绑前的 token 探活在 mutex 外完成，避免 40-60s 重建占着锁卡死其他命令
+- 卡号提取统一 `parseCards()`：ICCID = `8986\d{15}`，接入号 = `1\d{12}`
+
+### 诊断回复结构陷阱
+
+```json
+{"code":0, "data": {"simBasicInfoRespVO": {...}, "scardMainStatusDOS": [...], ...}}
+```
+
+解析时必须先 `root.getJSONObject("data")` 再读字段——`simBasicInfoRespVO` 不在根级别。
 
 ### 网络陷阱
 
-- 手机上有 Clash（com.follow.clash，7890）和 V2Ray（free.v2ray.proxy.VPN.fdroid，10808）两种代理。
-- CTWing 国内域名必须走 DIRECT。Clash 的 `GEOSITE,cn` 覆盖不到 `ctwing.cn`，会走节点→慢 8s；V2Ray 会把国内 IP 直连→正常。用户现用 V2Ray。
-- 判断是否代理卡慢：`adb shell "su -c 'curl -x http://127.0.0.1:7890 -w ... https://tywlonestop.ctwing.cn:8081/'"` 看耗时。
+- 手机上同时存在 Clash（7890）和 V2Ray（10808）两种代理
+- CTWing 国内域名必须直连。Clash 的 `GEOSITE,cn` 不覆盖 `ctwing.cn` → 走节点 → 8s+ 延迟
+- V2Ray 会把国内 IP 直连，所以 WiFi+V2Ray 正常；WiFi+Clash 则慢
+- 用户**现在用 V2Ray**（`free.v2ray.proxy.VPN.fdroid`）
 
-### 已知未解决问题
+### 已知注意事项
 
-- **CTWing 回复有人工延迟 2~5s**（MainHook.kt 第 176 行 `(2_000L..5_000L).random()`），对所有命令生效，用户可能想删但尚未定案。
+- CTWing 回复有人工延迟 `(2_000L..5_000L).random()`（MainHook.kt L176），对所有命令生效
+- 偷取 WebView 后**绝不能** finish/finishAndRemoveTask/moveTaskToBack 宿主 Activity（会断 X5 binder → evaluateJavascript 回调超时）
+- Token 缓存于 `{dataDir}/dsh_ctwing_bundles/ctwing_token.json`
+- `forceRebuild` 现在调用 `waitForSpaReady(wv, timeoutMs)`，不再盲等 8s
 
----
+### 系统 JAVA_HOME
 
-> 2026-09-30 原始记录 | 2026-12-05 更新：sbu1 加密通道已全面替换 NativeHttp 明文方案
->
-> ⚠️ 下方历史记录中，条目 1/7/18 涉及的 NativeHttp/XHR 分支已废弃。
-> 当前所有 CTWing 操作统一走 SPA service（sbu1 加密），详见 FIX_REBIND_403.md。
+构建脚本自动选 JDK 17。**手动跑**需设置：
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+export ANDROID_HOME=/opt/android-sdk
+```
+Java 25 的四段版本号 `25.0.5.0.3` Kotlin 解析不了。
 
 ---
 
@@ -70,106 +112,63 @@ adb -s 127.0.0.1:5555 shell "su -c 'logcat -d 2>/dev/null | grep -iE \"ctwing|LS
 
 | # | 问题 | 根因 | 修复 |
 |---|------|------|------|
-| 1 | ~~诊断/重绑返回空或超时~~ | ~~同步 XHR 在 X5 内核被禁用（status:0）~~ | → 已升级为 sbu1 service 调用（2026-12-05） |
+| 1 | ~~诊断/重绑返回空或超时~~ | ~~同步 XHR 在 X5 内核被禁用~~ | → 已升级为 SPA service（2026-12-05） |
 | 2 | 并发查询/重绑数据串扰 | CtwingJsBridge.lastApiResponse 全局单例 | webViewMutex 串行化 |
 | 3 | H5 抢前台影响微信使用 | MMWebViewUI 默认进入前台任务栈 | 方案A：NEW_DOCUMENT+MULTIPLE_TASK + moveTaskToBack |
-| 4 | 自建 WebView 绕开微信 | pinus.sdk.WebView 冷启动 NPE | 验证不可行，写入 SELF_CREATE_WEBVIEW_RESEARCH.md |
+| 4 | 自建 WebView 绕开微信 | pinus.sdk.WebView 冷启动 NPE | 验证不可行，详见 SELF_CREATE_WEBVIEW_RESEARCH.md |
 | 5 | 非台州卡查询返回 raw JSON | 无业务错误码友好提示 | extractQueryError 友好提示 |
 | 6 | 非命令消息回复太随意 | 旧的在吗/帮助/兜底回复 | 统一欢迎帮助信息 |
-| 7 | **诊断 401 账号未登录** | 诊断分支漏 pullToken，直接用过期 token | 补 pullToken（与查询一致） |
+| 7 | **诊断 401 账号未登录** | 诊断分支漏 pullToken | 补 pullToken（与查询一致） |
 | 8 | **白名单双开无法保存** | createPackageContext 跨包无写权限 | 改用微信 lpparam.appInfo.dataDir |
 | 9 | **白名单空列表语义** | 旧逻辑空列表=回复所有人 | 改为空列表=不回复任何人 |
 | 10 | **白名单保存按钮残留** | 清空只清内存，保存时预勾选复写 | 清空立即写文件 |
 | 11 | 模块更名/去图标/静态scope | 产品化需求 | 台州电信物联网服务工具 |
-| 12 | **白名单保存后重开不显示勾选** | 排查旧数据时把 selected 改成永远空集合，破坏回显 | selected 恢复从 list() 初始化 |
-| 13 | **群聊回复 @ 发起者 + 真实 @ 通知** | 普通 sendText 无 @；纯文本 @ 无服务器提醒 | AtMentionHook 入库前注入 atuserlist + wrapReply 加 @昵称 |
-| 14 | **重绑结果回显卡号** | 结果只显示工单号，群聊难对应 | 结果末尾追加 ICCID/接入号/IMSI 标签 + 号码 |
-| 15 | **手动 @（普通空格）不被识别** | 微信 @ 靠 atuserlist，手动打 @ 无此数据 | 兜底检测 content 含 @自身昵称 |
-| 16 | **WebView 被杀后无自动恢复** | pullToken/fireJs 失败时只抛异常，不重建 | pullTokenOrRebuild 兜底 + fireJs 兜底重建 + TokenKeepAlive 重建 |
-| 17 | **死代码清理** | queryCardSync/diagnoseCardSync/operationCommitSync 同步 XHR 不可用 | 删除三个 Sync 方法（~90 行） |
-| 18 | **重绑 XHR 回调不触发（双开）** | X5 后台 JS 事件循环被挂起，onreadystatechange 不执行 | 6 秒轮询超时后 fallback NativeHttp POST（带 cachedCookie） |
-| 19 | **并发重建导致多窗口叠加** | pullTokenOrRebuild 与 TokenKeepAlive 同时 rebuildAndWait，无锁保护 | rebuildAndWait 加 rebuildMutex 互斥锁 + 二次检查 |
-| 20 | **旧 MMWebViewUI 空壳堆积** | NEW_DOCUMENT 每次建新窗口，旧壳不自动关 | 偷取后 finish 多余旧壳（dropLast(1)），只保留最新一个 moveTaskToBack |
-| 21 | **命令容错** | startsWith 匹配，要求精确格式 | contains 匹配 + 支持号码/命令词任意位置 + 新增"解绑"别名 |
-| 22 | **重绑缺少幂等保护** | 无防重复机制，手抖/群聊重复推送会建重复工单 | 30s 幂等窗口（ConcurrentHashMap 记录卡号→时间戳） |
-| 23 | **版本号手动维护** | 手写 versionCode/versionName，容易忘改 | 编译时 Unix 时间戳自动生成（`SimpleDateFormat("yyyyMMddHHmmss")`） |
-| 24 | **重绑失败分类错误** | 所有失败都同等对待（清除幂等） | isPermanentBusinessError 区分永久/临时错误；永久保留幂等防刷 |
-| 25 | **401 token 过期无自动刷新** | pullTokenOrRebuild 只在 WebView null 时重建，token 在旧不过期不走重建 | 查询/诊断收到 401 → forceRebuild 走完整 OAuth → 自动重试 |
-| 26 | **查询/诊断无命令空格的容错** | startsWith 要求精确格式 | contains 匹配 + 支持号码/命令词任意位置 |
-| 27 | **状态自检只是字符串判空** | 有 token 就报"正常"，实际可能已过期 | basicInfo 真实验证 + 过期自动续期 |
-| 28 | ~~查询/诊断/重绑 401 重试重复~~ | ~~三处各写一遍 forceRebuild 重试~~ | → 已升级为 callServiceAndWait 统一处理（2026-12-05） |
-| 29 | **NativeHttp 自动重定向死循环** | token 为空时 CTWing 302→登录页→302，21 次后抛 Too many follow-up | instanceFollowRedirects=false，手动处理 401/3xx |
-| 30 | **forceRebuild 不换 token** | rebuildAndWait 二次检查跳过 OAuth，token 永远不变 | forceRebuild 改为 reloadOAuthOnPool，对现有 WebView 重走 OAuth 换新 token |
-| 31 | **死代码堆积** | formatRebind/awaitDeferred/queryBasicInfo/parseBindInfo/BindInfo 无调用 | 删除 ~80 行 |
-| 32 | **forceRebuild 递归风险** | reloadOAuthOnPool 内部 null 时调 forceRebuild，WebView 引用源不一致可致死循环 | 统一用 findForHost 判据，fallback 改为 rebuildAndWait 断环 |
-| 33 | **续期/状态不回显 token** | 只显示"成功"/"正常"，无法验证 token 真的变了 | 回显完整 token + 新旧对比 |
-| 34-46 | ~~Web 后台 + 内网穿透 + 状态面板相关历史问题~~ | ~~WebAdmin 复制重绑/自检 401/frpc 拦截/隧道协议等~~ | → 相关模块已全部删除（2026-12-05），历史详见 git log |
-
-> 条目 34-46 原记录 Web 管理后台（WebAdminServer）、内网穿透（tunnel/）、
-> 服务状态面板（StatusScreen）开发过程中遇到的问题。这些模块已删除，
-> 对应问题不再存在，此处仅保留编号占位。
-
----
-
-## 硬性规则
-
-### 版本号
-
-**每次编译自动更新，使用编译时的 Linux 时间戳**：
-
-| 字段 | 计算方式 | 示例 |
-|------|----------|------|
-| versionCode | `System.currentTimeMillis() / 1000L`（Unix 秒） | `1790575646` |
-| versionName | `SimpleDateFormat("yyyyMMddHHmmss")`（东八区） | `20260928140726` |
-
-规则写入 `app/build.gradle.kts` 顶部注释，自动执行，无需手动改版本号。versionCode 天然递增，可排序追溯。
-
-### 锁顺序
-
-| 情况 | 说明 |
-|------|------|
-| webViewMutex → rebuildMutex | 有 webViewMutex 的操作可调用 rebuildAndWait（获取 rebuildMutex） |
-| rebuildMutex 单独 | TokenKeepAlive 等外部可单独获取 rebuildMutex |
-
-**禁止反向获取**（持有 rebuildMutex 时获取 webViewMutex），否则死锁。
-
-### Git 推送
-
-GitHub 直连频繁 `Connection reset`，必须走本地代理（Clash 7890 端口）：
-
-```bash
-git -c http.proxy=http://127.0.0.1:7890 -c https.proxy=http://127.0.0.1:7890 push origin master
-```
-
-不要用 `http.proxy=`（空）——那是"绕过代理直连"，正是失败的原因。
-
-### 文件修改
-
-含中文的 .kt/.md 文件**禁止**用 PowerShell `Set-Content`/字符串替换（会破坏 UTF-8 中文成乱码），必须用 edit/write 工具。
-
-### 业务复用
-
-Web 端所有 CTWing 操作必须复用聊天端同一套函数（nativeGetWithRetry / executeRebind / forceRebuild+pullToken），禁止复制粘贴业务逻辑。
+| 12 | **白名单保存后重开不显示勾选** | 排查旧数据时把 selected 改成永远空集合 | selected 恢复从 list() 初始化 |
+| 13 | **群聊回复 @ 发起者 + 真实 @ 通知** | 普通 sendText 无 @；纯文本 @ 无服务器提醒 | AtMentionHook 注入 atuserlist + wrapReply 加 @昵称 |
+| 14 | **重绑结果回显卡号** | 结果只显示工单号 | 结果末尾追加 ICCID/接入号/IMSI |
+| 15 | **手动 @ 不被识别** | 微信 @ 靠 atuserlist，手动打 @ 无此数据 | 兜底检测 content 含 @自身昵称 |
+| 16 | **WebView 被杀后无自动恢复** | pullToken/fireJs 失败只抛异常 | pullTokenOrRebuild 兜底 + TokenKeepAlive 重建 |
+| 17 | **死代码清理** | queryCardSync/diagnoseCardSync/operationCommitSync 同步 XHR 不可用 | 删除三个 Sync 方法 |
+| 18 | **重绑 XHR 回调不触发（双开）** | X5 后台 JS 事件循环被挂起 | 6 秒轮询超时后 fallback NativeHttp POST |
+| 19 | **并发重建多窗口叠加** | pullTokenOrRebuild 与 KeepAlive 同时重建无锁 | rebuildMutex + 二次检查 |
+| 20 | **旧 MMWebViewUI 空壳堆积** | NEW_DOCUMENT 每次建新窗口 | 偷取后清理多余旧壳 |
+| 21 | **命令容错** | startsWith 匹配 | contains 匹配 + 号码/命令词任意位置 |
+| 22 | **重绑缺少幂等保护** | 无防重复机制 | 30s 幂等窗口（ConcurrentHashMap） |
+| 23 | **版本号手动维护** | 手写 versionCode/versionName | 编译时 Unix 时间戳自动生成 |
+| 24 | **重绑失败分类错误** | 所有失败同等对待 | isPermanentBusinessError 区分永久/临时 |
+| 25 | **401 token 过期无自动刷新** | pullTokenOrRebuild 只在 WebView null 时重建 | 查询/诊断 401 → forceRebuild → 自动重试 |
+| 26 | **查询/诊断无命令空格容错** | startsWith 要求精确格式 | contains 匹配 |
+| 27 | **状态自检只是字符串判空** | 有 token 就报"正常" | basicInfo 真实验证 + 过期自动续期 |
+| 28 | ~~401 重试重复~~ | ~~三处各写一遍~~ | → 已升级为 callServiceAndWait 统一处理 |
+| 29 | **NativeHttp 自动重定向死循环** | token 为空时 302 循环 21 次 | instanceFollowRedirects=false |
+| 30 | **forceRebuild 不换 token** | rebuildAndWait 二次检查跳过 OAuth | forceRebuild 直接 reloadOAuthOnPool |
+| 31 | **死代码堆积** | formatRebind 等无调用 | 删除 ~80 行 |
+| 32 | **forceRebuild 递归风险** | reloadOAuthOnPool 内部 null 调 forceRebuild | findForHost 为判据 + fallback 断环 |
+| 33 | **续期/状态不回显 token** | 只显示"成功"/"正常" | 回显完整 token + 新旧对比 |
+| 34 | **diagnose SPA 不返回数据** | SPA `intelegenceDiagnose` service 从未正常返回 | → 切换为 NativeHttp.diagnose() HTTP GET（2026-12-13） |
+| 35 | **解绑死锁** | executeRebind 在 webViewMutex 内做 forceRebuild（40~60s） | quickTokenCheck 在 mutex 外探活，解绑只消耗 ~5s |
+| 36 | **diagnose 返回「无诊断项」** | formatDiagnosis 从根读 simBasicInfoRespVO，实际在 data 下 | 先 `root.getJSONObject("data")` 再解析（2026-12-15） |
+| 37 | **卡号提取碎片化** | 三处各自用不同正则提取卡号 | 统一 parseCards()，ICCID `8986\d{15}` + 接入号 `1\d{12}` |
+| 38 | **ForceRebuild 盲等 8s** | Thread.sleep(8000) 浪费 | waitForSpaReady(wv, timeoutMs) 用 evaluateJavascript 探活 |
+| 39 | **token 掩码泄露** | status/renew 回复打印完整 token | maskToken() 只显示前 8 字符+长度 |
+| 40 | **MMWebViewUI 偷后宿主被 finish** | finish/removeTask 断 X5 binder | 偷后完全不碰宿主，多壳清理改到 rebuild 失败时 finishAllShells |
 
 ---
 
 ## 二、核心技术洞察
 
-### 2.1 进程模型真相
+### 2.1 进程模型
 
-最初以为 CTWing H5 的 WebView 在 `:tools` 进程，实现了完整的文件 IPC 桥（CtwingIpcBridge）。
-**真相**：WebView 的 Java 对象（evaluateJavascript、addJavascriptInterface）都在主进程。
-X5 渲染进程只负责 JS 执行和页面渲染，binder 透明转发。
-IPC 桥从未被使用——`isInjected()` 在主进程恒为 true。
-教训：**先验证进程模型再设计跨进程方案，不要基于假设写代码。**
+最初以为 CTWing H5 的 WebView 在 `:tools` 进程，实现了 IPC 桥（CtwingIpcBridge）。
+**真相**：WebView 的 Java 对象都在主进程。X5 渲染进程只负责 JS 执行和页面渲染，binder 透明转发。
+JEP：**先验证进程模型再设计跨进程方案。**
 
 ### 2.2 同步 XHR 在 X5 中不可用
 
-X5/Chromium WebView 默认禁用主线程同步 XHR（`xhr.open('GET', url, false)`）。
-请求能发出但返回 `status:0, body:""`。
+X5/Chromium WebView 默认禁用主线程同步 XHR。请求能发出但返回 `status:0, body:""`。
 JEP：**WebView 内 JS 只能用异步 fetch/XHR + 结果回传机制。**
 
-### 2.3 NativeHttp vs WebView JS 分流原则
+### 2.3 NativeHttp vs WebView JS 分流
 
 | 接口 | 方法 | 方案 | 原因 |
 |------|------|------|------|
@@ -178,237 +177,168 @@ JEP：**WebView 内 JS 只能用异步 fetch/XHR + 结果回传机制。**
 | /operationCommit | POST | WebView XHR | POST 有 CSRF 校验，必须浏览器内核上下文 |
 
 CSRF 校验不靠 Origin/Referer header——加了也 403。浏览器内核自带页面级 CSRF token。
-JEP：**GET 走纯 HTTP，POST 走 WebView。不要试图用 HttpURLConnection 伪装浏览器发 POST。**
+JEP：**GET 走纯 HTTP，POST 走 WebView。**
 
 ### 2.4 自建 X5 WebView 不可行
 
-`com.tencent.xweb.pinus.sdk.WebView` 裸 new 可以构造，但内部 `reflectInterface`（WebViewInterface 委托）为 null。
-参与 View 树布局（sizeChange → onCheckIsTextEditor）时 NPE 崩溃。
-Pinus 内核初始化是微信私有流程（通过 MMWebViewUI 的生命周期完成），无法独立复现。
-WeKit 也只 hook 微信现有实例、从不自建，侧面印证。
-JEP：**不要试图自建 X5 WebView。老老实实让微信创建，然后偷取。**
+`com.tencent.xweb.pinus.sdk.WebView` 裸 new 可以构造，但内部 `reflectInterface` 为 null。
+参与 View 树布局时 NPE 崩溃。Pinus 内核初始化是微信私有流程，无法独立复现。
+JEP：**不要自建 X5 WebView。让微信创建，然后偷取。**
 
 ### 2.5 pullToken 的 JSON 双重转义
 
-`callJs` 返回 JS `JSON.stringify({token, cookie})` 的结果。
-evaluateJavascript 的 ValueCallback 再把这个字符串 JSON-encode 一层传回来。
-修复：先用 `JSONObject(raw)` 解析，失败则 `JSONTokener(raw).nextValue()` 剥一层再解。
-JEP：**所有 evaluateJavascript 的返回结果都可能双重转义，用 JSONTokener 做容错解析。**
+evaluateJavascript 的 ValueCallback 把 JS 返回的 JSON 字符串再 JSON-encode 一层。
+修复：先 `JSONObject(raw)` 解析，失败则 `JSONTokener(raw).nextValue()` 剥一层。
+JEP：**所有 evaluateJavascript 的返回结果都可能双重转义，用 JSONTokener 容错。**
 
 ### 2.6 Activity finish vs moveTaskToBack
 
-finish MMWebViewUI 会暂停 WebView 渲染器 → pullToken 超时（evaluateJavascript 无响应）。
-moveTaskToBack 保持 Activity 存活、WebView 正常渲染。
-JEP：**偷取后必须用 moveTaskToBack，不能 finish。**
+finish MMWebViewUI 会暂停 WebView 渲染器 → pullToken 超时。
+**偷取后不仅不能 finish，连 finishAndRemoveTask/moveTaskToBack 都不能碰宿主 Activity**——X5 binder 跨进程，碰宿主 Activity 会断连接 → evaluateJavascript 回调永久超时。
+JEP：**偷取后完全不碰宿主 Activity。**
 
 ### 2.7 每次 NativeHttp 请求前必须验证 token
 
-查询每次先 pullToken 再请求，正常工作。诊断漏了 pullToken，直接用 `NativeHttp.cachedToken`（可能是几十分钟前的旧值）→ 401"账号未登录"。
-JEP：**所有需要登录态的 NativeHttp GET 请求，必须先确保 token 有效。不要假设 cachedToken 有效。**
+查询每次先 pullToken 再请求。诊断漏了 pullToken 直接用 `cachedToken` → 401。
+JEP：**所有需要登录态的 HTTP GET 请求，先确保 token 有效。**
 
-### 2.8 forceRebuild vs TokenKeepAlive.doRefresh 本质区别
+### 2.8 forceRebuild vs TokenKeepAlive.doRefresh
 
 | | forceRebuild | doRefresh |
 |------|------|------|
-| 触发场景 | 命令 401 / 空 token / 续期命令 / 一键续期 | 定时（25min）/ 状态过期自愈 |
-| 策略 | **强制** reloadOAuthOnPool（对现有 WebView 重新 loadUrl OAuth） | **温和** onResume → 不行才重建 → basicInfo 兜底 |
-| token | 一定换新的 | 不一定（如果 OAuth 还没过期就复用旧 token） |
+| 触发 | 命令 401 / 空 token / 续期 | 定时（25min）/ 过期自愈 |
+| 策略 | 强制 reloadOAuthOnPool | 温和 onResume → 不行才重建 |
+| token | 一定换新 | 可能复用旧值 |
 | 代价 | ~10s | ~3s |
+| 等待 | waitForSpaReady 探活 | 同左 |
 
-核心坑：rebuildAndWait 有"二次检查"，发现 WebView 还在 web-apps/ 页面上就跳过 OAuth → pullToken 读到同一个旧 token。
-修复：forceRebuild 改为直接 reloadOAuthOnPool（对 WebView loadUrl OAuth），不走 rebuildAndWait 跳过。
+核心坑：rebuildAndWait 的二次检查发现 WebView 在 web-apps/ 就跳过 OAuth。
+修复：forceRebuild 直接 reloadOAuthOnPool，不走 rebuildAndWait。
 
 ### 2.9 NativeHttp 禁用自动重定向
 
-`HttpURLConnection` 默认 `instanceFollowRedirects=true`，最多跟 20 次。
-token 为空时 CTWing 返回 302 → 登录页 → 302 … 死循环 21 次后抛 `Too many follow-up requests: 21`。
-修复：`instanceFollowRedirects=false`，手动判断 401/3xx 返回结构化错误。
-
-### 2.13 业务逻辑唯一实现原则
-
-~~WebAdmin 是纯 HTTP 壳，不得复制 CTWing 业务逻辑~~（WebAdmin 已删除）。
-当前唯一实现原则：
-
-| 操作 | 唯一实现 |
-|------|---------|
-| 查询 | `callServiceAndWait("queryCard")` + `formatCardInfo` |
-| 诊断 | `callServiceAndWait("diagnoseCard")` + `formatDiagnosis` |
-| 重绑 | `callServiceAndWait("operationCommit")` |
-| 续期 | `forceRebuild` + `pullToken` |
-
-**统一队列**：`webViewMutex` 全局互斥锁，所有操作 `withLock` 串行。
-
-### 2.14 网络请求线程模型
-
-- **NativeHttp（HttpURLConnection）绝对不能在主线程**：Android 抛 NetworkOnMainThreadException（表现 `FAILED: null`）。
-- **WebView 的 loadUrl/evaluateJavascript 必须在主线程**。
-- 原则：网络请求跑 IO 线程；只有 `reloadOAuthOnPool` 里的 `loadUrl` 用 `withContext(Dispatchers.Main)` 包裹。
-- `fireJs` → `evaluateJs` 内部已处理线程（`evaluateJsOnUI` 主线程 post），调用方不用管。
+token 为空时 CTWing 返回 302 → 登录页 → 302 … 死循环 21 次。
+修复：`instanceFollowRedirects=false`，手动判断 401/3xx。
 
 ### 2.10 白名单存储路径跨包权限
 
-用 `createPackageContext("dev.example.autoreply")` 拿模块 filesDir → 代码跑在微信进程（UID 不同）→ 无写权限 → 保存静默失败（runCatching 吞异常）。
-正确做法：用微信 `lpparam.appInfo.dataDir` 下的子目录（如 `files/autoreply/`），每个微信实例各自独立。
-JEP：**Xposed 模块写文件只能用宿主进程有写权限的路径，不能跨包写。**
+`createPackageContext("dev.example.autoreply")` 拿 filesDir → 微信进程无写权限 → 静默失败。
+正确：用微信 `lpparam.appInfo.dataDir` 下的子目录。
 
 ### 2.11 白名单语义
 
-- 空列表 = **不回复任何人**（所有消息被 skip）
-- 非空列表 = 只回复列表内的会话
-- 打开选择器从已保存文件读取初始勾选（`selected = WhitelistStore.list().map{it.id}.toSet()`）
-- "清空"按钮必须立即 `setList(emptyList())` 写文件，不能只清 Compose 内存状态
-- **无敌模式（紧急关闭）**：用 su 删掉 `autoreply_whitelist.json` 文件 → 空白名单不回复任何人
+- 空列表 = 不回复任何人
+- 非空列表 = 只回复列表内会话
+- 无敌模式（紧急关闭）：删 `autoreply_whitelist.json` 文件
 
-### 2.12 群聊真实 @ 通知（参照 WeKit MentionMembers）
+### 2.12 群聊真实 @ 通知
 
-微信的 @ 提醒靠消息 msgSource 里的 `<atuserlist>` 节点，不是 content 文本里的 "@昵称"。
+微信 @ 提醒靠 msgSource 的 `<atuserlist>` 节点，不是 text 里的 "@昵称"。
+链路：`AtMentionHook.pend()` → Hook `MsgInfoStorage.insert` → 注入 atuserlist。
+手动 @（普通空格）不写入 atuserlist，需要 content 兜底匹配 @自身昵称。
 
-实现链路：
-1. 回复前 `AtMentionHook.pend(talker, senderWxId)` 注册目标
-2. Hook `MsgInfoStorage.insert`（锚点日志 `"protect:c2c msg should not here"`）
-3. before 拦截 → 读 msgInfo 的 `field_talker`/`field_isSend`/`field_type` 校验
-4. 调用 MsgSourceHelper 合并方法（锚点正则 `(?s)<alnode[^>]*>.*?</alnode>`，static 3 args void）
-5. 注入 `<atuserlist><![CDATA[wxid]]></atuserlist>` → 微信服务器推送 "@我" 提醒
+### 2.13 锁顺序（关键）
 
-字段名：`field_talker` / `field_isSend` / `field_type` / `field_msgSvrId`（微信 MsgInfo 内部命名，WeKit 同款）。
-
-关键坑：
-- 手动输入的 "@昵称"（普通空格）不会写入 atuserlist，AtParser.isAtMeOrAll 检测不到 → 需要 content 兜底匹配 @自身昵称
-- msgInfo 字段可能在父类，需要递归 getDeclaredField
-- talker 不匹配时不能直接丢弃 pending（可能是其他会话先触发了入库），要 restore 重试
-
----
-
-## 三、方案 A 静默后台核心原理
-
-```
-rebuildH5:
-  Intent(MMWebViewUI).addFlags(NEW_TASK | NEW_DOCUMENT | MULTIPLE_TASK)
-  → MMWebViewUI 在独立任务栈打开（用户当前任务栈不受影响）
-  
-rebuildAndWait:
-  findForHost("tywlonestop.ctwing.cn") → steal WebView 到透明 overlay
-  → findActivitiesByClassName("MMWebViewUI") → moveTaskToBack(true)
-  → 用户看到微信首页，H5 在 overlay 中继续运行
-
-关键约束：
-- 必须用 NEW_DOCUMENT + MULTIPLE_TASK 创建独立任务栈
-- 必须用 moveTaskToBack 而不是 finish（否则 WebView 渲染器暂停）
-- 透明 overlay 用 alpha=0 + not_touchable + not_focusable
-```
-
----
-
-## 四、调试工作流经验
-
-1. **不要反复 force-stop 微信**：多次 force-stop 可能触发微信安全模式。出现问题先检查设备状态。
-2. **先读日志再动手**：每次部署后等 20s → 读完整链路日志 → 确认状态再让人测试。
-3. **不要猜，要验证**：自建 WebView 做了 4 次尝试才确认不可行，但每次都有具体的错误信息推进方向。
-4. **Git 代理问题**：本机 git 配了 `http.proxy=127.0.0.1:7890`，push GitHub 时 TLS 不通。绕过：`git -c http.proxy= -c https.proxy= push`。
-5. **adb pm install 只能装设备路径**：必须 `adb push` → `/data/local/tmp/` → `pm install`。
-6. **APK 卸载后再装**：改了 manifest（去掉 LAUNCHER）后旧 shortcut 残留，必须 `pm uninstall` 清干净。
-7. **分析问题时逐层隔离**：白名单"不生效"其实是 UI 保存按钮逻辑问题，不是过滤逻辑。先删文件验证过滤逻辑本身正确，再排查 UI 写文件。
-
----
-
-## 五、修改文件清单（初始化至今）
-
-| 文件 | 改动 |
+| 情况 | 说明 |
 |------|------|
-| `MainHook.kt` | 白名单逻辑反转（空=不回复）+ 引擎启动（WebAdmin/Tunnel 已删） |
-| `WhitelistStore.kt` | 存储路径改微信 dataDir + 双开兼容 + 死代码 initForUi 已删 |
-| `WhitelistScreen.kt` | 仅微信进程弹窗模式（独立 SettingsActivity 分支已删） |
-| `CtwingKeywordRouter.kt` | callServiceAndWait + sbu1 加密（nativeGetWithRetry/executeRebind 已删） |
-| `CtwingFacade.kt` | pullToken 缓存 TTL + callServiceAndWait + ensureReady（IPC 已删） |
-| `NativeHttp.kt` | GET 兜底 + instanceFollowRedirects=false（operationCommit/httpPost 已删） |
-| `CtwingWebViewHook.kt` | 预初始化 + findForHost + 静默 moveTaskToBack（IPC poller 已删） |
-| `CtwingJsInjector.kt` | Vue 组件树遍历 + SPA service 调用（discoverVueService 已删） |
-| `TokenKeepAlive.kt` | 30s tick + 30min 刷新 + 启动延迟 15s |
-| `AndroidManifest.xml` | 模块更名/去桌面图标/静态scope/删SettingsActivity声明 |
-| `arrays.xml`（新增） | 静态作用域声明 |
-| `WebAdminServer.kt` | **已删除**（Web 后台，900 行） |
-| `AccountStore.kt` | **已删除** |
-| `AgnesAiClient.kt` | **已删除** |
-| `TunnelClient.kt` | **已删除**（内网穿透） |
-| `TunnelManager.kt` | **已删除** |
-| `TunnelConfig.kt` | **已删除** |
-| `StatusScreen.kt` | **已删除** |
-| `TunnelScreen.kt` | **已删除** |
-| `TunnelLauncher.kt` | **已删除** |
-| `CtwingCrypto.kt` | **已删除**（信封加密，与 sbu1 格式不符） |
-| `CtwingIpcBridge.kt` | **已删除**（跨进程 IPC，从未启用） |
-| `AutoReplyEngine.kt` | **已删除**（死代码） |
-| `OpenAiClient.kt` | **已删除**（死代码） |
-| `MediaHandler.kt` | **已删除**（死代码） |
-| `SettingsActivity.kt` | **已删除**（死代码） |
+| webViewMutex → rebuildMutex | ✅ 持有 webViewMutex 可调用 rebuildAndWait |
+| rebuildMutex 单独 | ✅ TokenKeepAlive 等可单独获取 |
+| rebuildMutex → webViewMutex | ❌ **死锁！禁止！** |
+
+**解绑额外约束**：token 探活（`quickTokenCheck` + `forceRebuild`）必须在 `webViewMutex.withLock` **之前**完成。强重建 40-60s 占着 mutex = 所有命令卡死。
+
+### 2.14 网络请求线程模型
+
+- NativeHttp（HttpURLConnection）不能在主线程
+- WebView loadUrl/evaluateJavascript 必须在主线程
+- `fireJs` → `evaluateJs` 内部已处理线程，调用方不用管
+
+### 2.15 卡号提取（parseCards）
+
+统一入口，不再各命令自己写正则：
+- ICCID：`8986\d{15}`（19 位）
+- 接入号：`1\d{12}`（13 位）
+
+旧版 `\d{19,20}` 会重叠匹配，一张 19 位 ICCID 被拆成 5 段——已废弃。
 
 ---
 
-## 六、安全修改区域
+## 三、并发模型（dual-channel）
 
-**可以安全修改**：`CtwingKeywordRouter.kt` 格式化/文案、`MainHook.kt` 欢迎回复、`AndroidManifest.xml` 元信息
+```
+收到命令
+  ├─ status / diagnose / batchIMEI
+  │    └─ withContext(IO) → NativeHttp GET → 直接回复（不接触 WebView）
+  │
+  ├─ query
+  │    └─ webViewMutex.withLock → callServiceAndWait("queryCard") → formatCardInfo → 回复
+  │
+  └─ rebind（解绑）
+       ├─ 解析卡号 parseCards()
+       ├─ 发送"已收到 N 个号码，开始解绑…"
+       └─ webViewMutex.withLock {
+            ├─ 逐张：quickTokenCheck() ← 不在 mutex 里做（避免死锁）
+            ├─ basicInfo → 格式化
+            ├─ callServiceAndWait("operationCommit")
+            └─ 发送结果
+          }
+```
 
-**需要谨慎**：`CtwingFacade.kt` pullToken/callServiceAndWait/ensureReady、`CtwingWebViewHook.kt` WebView 定位、`WebViewPool.kt` overlay 创建、`CtwingJsInjector.kt` service 遍历、`AtMentionHook.kt` DexKit 解析与 atuserlist 注入、`TokenKeepAlive.kt` 保活循环
+`quickTokenCheck()` 在**进入 mutex 之前**执行一次：用 NativeHttp basicInfo 测 token → 过期就走 forceRebuild 先建好新的 → 后续 mutex 内只做解绑操作（每次 ~4s 即可完成）。
 
 ---
 
-## 七、当前功能全景与运行逻辑（2026-12-05 版）
+## 四、版本号规则
 
-### 7.1 功能清单
+编译时自动生成（`app/build.gradle.kts`），无需手动改：
 
-| 功能 | 状态 |
-|------|------|
-| 查询（ICCID/接入号） | ✅ SPA service `qureyCardInfo`（sbu1 加密 GET） |
-| 诊断（ICCID/接入号） | ✅ SPA service `intelegenceDiagnose`（sbu1 加密 GET） |
-| 重绑（ICCID/接入号/IMSI） | ✅ SPA service `rebindCard`（sbu1 加密 POST），30s 幂等 |
-| 群聊 @ 发起者（真实通知） | ✅ AtMentionHook 注入 atuserlist |
-| 重绑回显卡号 | ✅ 结果末尾追加类型标签+号码 |
-| 命令容错 | ✅ contains 匹配 + "解绑"别名 |
-| 重绑失败分类 | ✅ 永久业务错误保留幂等，临时错误允许重试 |
-| 状态自检（聊天命令） | ✅ basicInfo 真实验证 token |
-| 续期命令 | ✅ forceRebuild 强制 OAuth 换新 token |
-| 定时自动续期 | ✅ TokenKeepAlive 30s tick + 30min 刷新 |
-| 热更新拦截 | ✅ TinkerGuard 三层 + 拦截留痕 |
-| 白名单 | ✅ 空=不回复，非空=只回复列表内 |
-| 后台静默 | ✅ NEW_DOCUMENT+MULTIPLE_TASK + onResume moveTaskToBack |
-| WebView 被杀自动恢复 | ✅ ensureReady + rebuildAndWait 兜底 |
-| 防并发重建 | ✅ rebuildMutex 互斥锁 |
-| 统一队列 | ✅ webViewMutex 全局互斥 |
-| 版本号 | ✅ 编译时 Unix 时间戳自动生成 |
+| 字段 | 计算方式 |
+|------|----------|
+| versionCode | `System.currentTimeMillis() / 1000L` |
+| versionName | `SimpleDateFormat("yyyyMMddHHmmss")` |
 
-> 已删除：Web 管理后台（WebAdminServer）、内网穿透（tunnel/）、服务状态面板。
+---
 
-### 7.2 正常运行逻辑
+## 五、当前文件清单与修改风险
 
-**启动阶段**（微信启动后 ~8 秒）：
-1. 模块加载 → 消息捕获引擎 + 白名单 + AtMention 初始化
-2. `preInitH5()`：静默打开 CTWing OAuth → 偷取 WebView 到透明 overlay
-3. `MMWebViewUI.onResume` 检测到 OAuth intent → 立即 moveTaskToBack（不抢前台）
-4. `pullToken()` 拉取 ACCESS_TOKEN 缓存
-5. `TokenKeepAlive` 每 30s tick 检测 WebView；存活且超 30min → reloadOAuthOnPool 刷新
+| 文件 | 风险 | 注意 |
+|------|------|------|
+| `CtwingKeywordRouter.kt` | 🟡 中 | 命令路由、格式化、parseCards |
+| `CtwingFacade.kt` | 🔴 高 | pullToken、callServiceAndWait、ensureReady、forceRebuild |
+| `CtwingWebViewHook.kt` | 🔴 高 | WebView 定位、偷取、finishAllShells |
+| `WebViewPool.kt` | 🔴 高 | overlay 创建、stealMain |
+| `CtwingJsInjector.kt` | 🔴 高 | SPA service 调用 |
+| `NativeHttp.kt` | 🟡 中 | GET 请求、redirect 处理 |
+| `TokenKeepAlive.kt` | 🟡 中 | 保活循环 |
+| `BufferedMessageTrigger.kt` | 🟢 低 | 1.5s debounce、5s max-wait |
+| `AtMentionHook.kt` | 🔴 高 | atuserlist 注入 |
+| `MainHook.kt` | 🟢 低 | 入口、欢迎回复、延迟 |
+| `WhitelistStore.kt` | 🟢 低 | 已稳定 |
 
-**消息处理阶段**（收到消息）：
-```
-消息捕获 → 去重 → 白名单过滤 → 群聊 @ 检测
-  → 关键词路由（contains 容错匹配）：
-      查询/诊断/重绑：webViewMutex.withLock（统一队列）
-        → callServiceAndWait → ensureReady → fireJs(SPA service)
-        → poll __dshResult → 格式化
-      续期：forceRebuild + pullToken
-      其他：统一欢迎帮助信息
-  → 群聊回复：@昵称 + 真实 @ 通知
-```
+---
 
-**异常恢复阶段**（WebView 被杀 / token 过期）：
-```
-WebView 被杀：ensureReady → rebuildAndWait（rebuildMutex 锁）
-  → 静默重建 → 重拉 token
+## 六、调试经验
 
-Token 过期（401）：forceRebuild 走 OAuth → pullToken 换新 token → 重试
+1. **不要反复 force-stop 微信**：可能触发安全模式
+2. **先读日志再动手**：部署后等 20s → 读完整链路日志 → 确认状态再测
+3. **不要猜，要验证**：自建 WebView 做了 4 次尝试才确认不可行
+4. **分析问题时逐层隔离**：白名单"不生效"其实是 UI 按钮逻辑问题，不是过滤逻辑
+5. **APK 卸载后再装**：改 manifest 后旧 shortcut 残留，必须 `pm uninstall` 清干净
+
+---
+
+## 七、Git 操作速记
+
+```bash
+# 查看状态
+git log --oneline -5
+git diff
+
+# 提交
+git add -A && git commit -m "fix: xxx"
+
+# 推送（remote 已配 token，直接 push）
+git push
 ```
 
-### 7.3 双开/多用户支持
-
-- 白名单存 `{微信dataDir}/files/autoreply/`，每个 user 独立（主空间 `/data/user/0/`，双开 `/data/user/999/`）
-- Token 存 `{微信dataDir}/dsh_ctwing_bundles/`，同样按 user 隔离
-- 需在 LSPosed 中对双开微信单独勾选作用域
+> 文档最后更新：2026-12-15（新增 diagnose 修复、解绑死锁修复、parseCards 归一化、速查区强化）
