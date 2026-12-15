@@ -571,10 +571,11 @@ object CtwingKeywordRouter {
                     val items = mutableListOf<String>()
                     for (j in 0 until arr.length()) {
                         val item = arr.optJSONObject(j) ?: continue
+                        val proj = item.optString("project", item.optString("name", ""))
                         val concl = item.optString("operatorDefinitionStatusName", item.optString("conclusion", ""))
-                        if (concl.isNotBlank()) {
+                        if (proj.isNotBlank() || concl.isNotBlank()) {
                             val icon = inferIcon(item.optString("status", ""), concl)
-                            items.add("$concl $icon")
+                            items.add(if (proj.isNotBlank()) "$proj：$concl $icon" else "$concl $icon")
                         }
                     }
                     if (items.isNotEmpty()) sb.append("${items.joinToString("；")}\n")
