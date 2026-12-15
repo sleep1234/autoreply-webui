@@ -571,11 +571,8 @@ object CtwingKeywordRouter {
                     val items = mutableListOf<String>()
                     for (j in 0 until arr.length()) {
                         val item = arr.optJSONObject(j) ?: continue
-                        val proj = item.optString("project", item.optString("name", ""))
                         val concl = item.optString("operatorDefinitionStatusName", item.optString("conclusion", ""))
-                        if (proj.isNotBlank() || concl.isNotBlank()) {
-                            items.add(if (proj.isNotBlank()) "$proj $concl" else concl)
-                        }
+                        if (concl.isNotBlank()) items.add(concl)
                     }
                     if (items.isNotEmpty()) sb.append("SIM状态：${items.joinToString("；")}\n")
                 }
@@ -586,7 +583,7 @@ object CtwingKeywordRouter {
             line("激活时间", v("activationTime|servActiveDate"), sb)
             line("生效时间", v("effectiveTime|servCreateDate"), sb)
             line("网络制式", v("networkType"), sb)
-            line("APN/DNN",  v("apnName"), sb)
+            v("apnName")?.let { appendApnDnn(it, sb) }
             line("断网状态", v("netBlockStatusName"), sb)
             line("断网类型", v("blockTypeName"), sb)
             line("卡形态",   v("cardPhysical"), sb)
@@ -610,9 +607,9 @@ object CtwingKeywordRouter {
             // ---- 机卡绑定详情 ----
             data.optJSONObject("machineRebind")?.let { mr ->
                 val bc = mr.optString("conclusion", "")
-                val ji = mr.optString("judgment", "")
-                if (bc.isNotBlank() && bc != "null") {
+                if (bc.isNotBlank() && bc != "null" && bc != "0") {
                     sb.append("机卡绑定：$bc\n")
+                    val ji = mr.optString("judgment", "")
                     if (ji.isNotBlank() && ji != "0" && ji != "null") {
                         appendJudgment(ji, sb)
                     }
@@ -658,6 +655,43 @@ object CtwingKeywordRouter {
     private fun line(label: String, value: String?, sb: StringBuilder) {
         if (value == null) return
         wrapLongValue(label, value, sb)
+    }
+
+    /**
+     * APN/DNN 专用：原始值形如
+     * "APNOI:p1.wlw.mnc011.mcc460.gprs,定制APN业务类型:1,APN:ctnet,APN模板号:2,固定IP地址:,APN自动纠错:,..."
+     * 拆成 key:value 对，空值跳过，两两一行。
+     */
+    private fun appendApnDnn(text: String, sb: StringBuilder) {
+        // 逗号/分号/换行 统一拆成条目
+        val items = text.split(Regex("[,;\\n]"))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val pairs = mutableListOf<String>()
+        for (item in items) {
+            val kv = item.split(":", limit = 2)
+            if (kv.size == 2) {
+                val k = kv[0].trim()
+                val vv = kv[1].trim()
+                // 空值 / null / 0 跳过
+                if (vv.isEmpty() || vv == "null" || vv == "0") continue
+                pairs.add("$k:$vv")
+            } else {
+                pairs.add(item)
+            }
+        }
+        if (pairs.isEmpty()) return
+        sb.append("APN/DNN：\n")
+        var i = 0
+        while (i < pairs.size) {
+            if (i + 1 < pairs.size) {
+                sb.append("  ${pairs[i]}，${pairs[i + 1]}\n")
+                i += 2
+            } else {
+                sb.append("  ${pairs[i]}\n")
+                i++
+            }
+        }
     }
 
     /** 诊断图标：优先看 status，status 为空则通过 conclusion 关键字推断。 */
