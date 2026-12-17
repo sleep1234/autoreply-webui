@@ -157,6 +157,12 @@ object CtwingKeywordRouter {
                     try {
                         val idType = inferType(card)
                         val body = NativeHttp.basicInfo(token, idType, card)
+                        // 统一非台州卡检测
+                        val nonTz = detectNonTaizhou(body)
+                        if (nonTz != null) {
+                            results.add("$card → $nonTz")
+                            continue
+                        }
                         // 先检查 API 级错误（code!=0 且有 msg），不混淆为"无IMEI"
                         val apiError = checkApiError(body)
                         if (apiError != null) {
@@ -205,6 +211,17 @@ object CtwingKeywordRouter {
                 for (card in cards) {
                     val label = idTypeLabel(card)
                     try {
+                        // ★ 解绑前先查归属地：非台州卡直接拒绝，不提交工单
+                        val token = NativeHttp.cachedToken
+                        if (!token.isNullOrBlank()) {
+                            val idType = inferType(card)
+                            val body = NativeHttp.basicInfo(token, idType, card)
+                            val nonTz = detectNonTaizhou(body)
+                            if (nonTz != null) {
+                                results.add("$card（$label） → $nonTz")
+                                continue
+                            }
+                        }
                         // 必须走 webViewMutex：operationCommit 和 queryCard/diagnoseCard
                         // 共用一个 WebView + 同一个全局变量 window.__dshResult，
                         // 不互斥会串扰（诊断拿到解绑的结果）。bug 复现于 2026-12-14。
@@ -267,6 +284,12 @@ object CtwingKeywordRouter {
                     // 走 SPA service（sbu1 加密参数），不再走 NativeHttp 明文 GET
                     val raw = CtwingFacade.callServiceAndWait("queryCard", 
                         org.json.JSONObject().apply { put("id", card) }.toString())
+                    // 统一非台州卡检测（所有操作都走，错误码/归属地双检）
+                    val nonTz = detectNonTaizhou(raw)
+                    if (nonTz != null) {
+                        send(nonTz)
+                        return@withLock
+                    }
                     // 先检测业务错误（code!=0, data=null）——如"不在查询范围"
                     val errorMsg = raw?.let { extractQueryError(it) }
                     if (errorMsg != null) {
@@ -288,6 +311,12 @@ object CtwingKeywordRouter {
                         return@withLock
                     }
                     val body = NativeHttp.diagnose(token, idType, card)
+                    // 统一非台州卡检测
+                    val nonTz = detectNonTaizhou(body)
+                    if (nonTz != null) {
+                        send(nonTz)
+                        return@withLock
+                    }
                     val errorMsg = checkApiError(body)
                     if (errorMsg != null) {
                         send("⚠️ 诊断失败：$errorMsg")
@@ -907,6 +936,54 @@ object CtwingKeywordRouter {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /**
+     * 统一判断「非台州卡」：所有操作（查询/诊断/解绑/批量IMEI）都要走这个检查。
+     *
+     * 命中场景：
+     *  1. 错误码 1009010004（未查询到卡实例信息，仅提供 5GCMP 平台纳管的卡）
+     *  2. 错误消息含「不在您的查询范围」「非台州」等
+     *  3. 成功返回里归属地 commonRegionName 非「台州」
+     *
+     * @return 非台州提示文案；是台州卡返回 null。
+     */
+    private fun detectNonTaizhou(raw: String): String? {
+        // 1. 错误码 / 错误消息
+        val apiErr = runCatching {
+            var json = raw.trim()
+            if (json.startsWith("\"") && json.endsWith("\"")) json = json.substring(1, json.length - 1)
+            json = json.replace("\\\"", "\"")
+            val root = org.json.JSONObject(json)
+            val code = root.optInt("code", 0)
+            val msg = root.optString("msg", "")
+            if (code != 0) {
+                val m = msg.lowercase()
+                // 非台州 / 5GCMP 未纳管 / 不在查询范围 等，统一判定为非台州
+                if (m.contains("5gcmp") || m.contains("未查询到卡实例")
+                    || m.contains("不在您的查询范围") || m.contains("非台州")
+                    || code == 1009010004) {
+                    return "⚠️ 该卡非台州电信开卡（不在查询范围内）"
+                }
+            }
+            null
+        }.getOrNull()
+        if (apiErr != null) return apiErr
+
+        // 2. 成功返回里的归属地
+        return runCatching {
+            var json = raw.trim()
+            if (json.startsWith("\"") && json.endsWith("\"")) json = json.substring(1, json.length - 1)
+            json = json.replace("\\\"", "\"")
+            val root = org.json.JSONObject(json)
+            val data = if (root.has("data")) root.optJSONObject("data") else root
+            val bio = data?.optJSONObject("simBasicInfoRespVO") ?: data
+            val region = bio?.optString("commonRegionName", "") ?: ""
+            // 归属地为空无法判断，跳过；明确非台州才提醒
+            if (region.isNotBlank() && !region.contains("台州")) {
+                "⚠️ 该卡归属地非台州（$region）"
+            } else null
+        }.getOrNull()
     }
 
     /**
