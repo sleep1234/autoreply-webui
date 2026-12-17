@@ -216,7 +216,9 @@ object CtwingKeywordRouter {
                         if (!token.isNullOrBlank()) {
                             val idType = inferType(card)
                             val body = NativeHttp.basicInfo(token, idType, card)
+                            // 非台州卡两种信号：① JSON 里错误码/归属地 ② 返回反爬 HTML（无 JSON）
                             val nonTz = detectNonTaizhou(body)
+                                ?: if (isHtmlResponse(body)) "⚠️ 该卡非台州电信开卡（不在查询范围内）" else null
                             if (nonTz != null) {
                                 results.add("$card（$label） → $nonTz")
                                 continue
@@ -985,6 +987,16 @@ object CtwingKeywordRouter {
                 "⚠️ 该卡归属地非台州（$region）"
             } else null
         }.getOrNull()
+    }
+
+    /**
+     * 判断响应是否为反爬 HTML 页而非 JSON。
+     * 非台州卡走 NativeHttp basicInfo 时，CTT 反爬会返回 <html>...$_ts 而不是 JSON。
+     * 此时解析 JSON 必然失败，但也意味着该卡不在授权范围（非台州卡）。
+     */
+    private fun isHtmlResponse(raw: String): Boolean {
+        val t = raw.trimStart()
+        return t.startsWith("<html") || t.startsWith("<!DOCTYPE") || t.contains("$_ts")
     }
 
     /**
