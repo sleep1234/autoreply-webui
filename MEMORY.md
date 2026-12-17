@@ -8,6 +8,8 @@
 
 模块跑在**双开微信（user 999）**。关键词路由 → webViewMutex 串行化 SPA 调用 → 格式化回复。**evaluateJavascript 的返回值永远可能是双重 JSON 转义的**，解析前必须 strip 外层引号 + `\"` → `"`。
 
+**非台州卡统一提醒**：所有操作（查询/诊断/解绑/批量IMEI）都要先过 `detectNonTaizhou(raw)`，命中错误码 `1009010004`（5GCMP 未纳管）或归属地 `commonRegionName` 非「台州」就返回提醒，不再继续操作。
+
 ---
 
 ## 一、环境速查

@@ -959,10 +959,11 @@ object CtwingKeywordRouter {
             val msg = root.optString("msg", "")
             if (code != 0) {
                 val m = msg.lowercase()
-                // 非台州 / 5GCMP 未纳管 / 不在查询范围 等，统一判定为非台州
+                // 非台州 / 5GCMP 未纳管 / 不在查询范围 / 授权范围不一致 等，统一判定为非台州
                 if (m.contains("5gcmp") || m.contains("未查询到卡实例")
                     || m.contains("不在您的查询范围") || m.contains("非台州")
-                    || code == 1009010004) {
+                    || m.contains("授权范围不一致") || m.contains("授权范围不符")
+                    || code == 1009010004 || code == 1009003004) {
                     return "⚠️ 该卡非台州电信开卡（不在查询范围内）"
                 }
             }
