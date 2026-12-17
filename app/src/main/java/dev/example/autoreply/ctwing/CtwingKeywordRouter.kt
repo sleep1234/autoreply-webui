@@ -456,7 +456,12 @@ object CtwingKeywordRouter {
      */
     internal fun extractQueryError(raw: String): String? {
         return try {
-            val root = org.json.JSONObject(raw)
+            var json = raw.trim()
+            if (json.startsWith("\"") && json.endsWith("\"")) {
+                json = json.substring(1, json.length - 1)
+            }
+            json = json.replace("\\\"", "\"")
+            val root = org.json.JSONObject(json)
             val code = root.optInt("code", 0)
             val msg = root.optString("msg", "")
             val data = root.opt("data")
