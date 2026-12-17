@@ -170,10 +170,11 @@ object CtwingFacade {
         if (wv != null) {
             val url = try { wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: "" } catch (_: Exception) { "" }
             if (url.contains("web-apps") && !url.contains("wxLogin")) {
-                // Stable — re-inject payload in case page navigated
+                // Stable — re-inject payload, then wait for __ctwing to be callable
+                // （续期后 SPA 刚回到 web-apps/ 时 __ctwing 可能还没注入完成，直接 fire 会静默失败）
                 XposedBridge.log("$TAG ensureReady: pool stable at ${url.take(80)}, re-injecting")
                 CtwingWebViewHook.forceReinject(wv)
-                return true
+                return waitForCtwingReady(wv, timeoutMs)
             }
             // On wxLogin intermediate page — wait a bit then recheck
             XposedBridge.log("$TAG ensureReady: on wxLogin, waiting for SPA…")
@@ -181,10 +182,31 @@ object CtwingFacade {
             val url2 = try { wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: "" } catch (_: Exception) { "" }
             if (url2.contains("web-apps") && !url2.contains("wxLogin")) {
                 CtwingWebViewHook.forceReinject(wv)
-                return true
+                return waitForCtwingReady(wv, timeoutMs)
             }
         }
         return rebuildAndWait(timeoutMs)
+    }
+
+    /**
+     * 轮询等待 window.__ctwing 注入完成且关键方法可调用。
+     * URL 回到 web-apps/ 只说明页面加载完，不等于 evaluateJavascript 注入的
+     * __ctwing 对象已挂到 window（注入是异步的，续期后紧跟查询最容易踩这个坑）。
+     */
+    private suspend fun waitForCtwingReady(wv: Any, timeoutMs: Long): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        val probe = "(function(){try{return (window.__ctwing && typeof window.__ctwing.queryCard==='function')?'ok':'no';}catch(e){return 'err';}})()"
+        while (System.currentTimeMillis() < deadline) {
+            val r = CtwingWebViewHook.evaluateJsForResult(wv, probe, 2_000L)
+            if (r != null && r.contains("ok")) {
+                XposedBridge.log("$TAG waitForCtwingReady: __ctwing callable")
+                return true
+            }
+            XposedBridge.log("$TAG waitForCtwingReady: not ready yet (${r?.take(20)})")
+            kotlinx.coroutines.delay(1_000L)
+        }
+        XposedBridge.log("$TAG waitForCtwingReady: timeout after ${timeoutMs}ms")
+        return false
     }
 
     /** Pull token from SPA. Deletes stale comment about IPC. */
