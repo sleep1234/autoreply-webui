@@ -961,12 +961,19 @@ object CtwingKeywordRouter {
             val msg = root.optString("msg", "")
             if (code != 0) {
                 val m = msg.lowercase()
-                // 非台州 / 5GCMP 未纳管 / 不在查询范围 / 授权范围不一致 等，统一判定为非台州
-                if (m.contains("5gcmp") || m.contains("未查询到卡实例")
+                // 非台州卡信号：CTWing 用 1009xxx 系列错误码 + 归属/授权/客户/范围 等关键词。
+                // 不要逐个穷举错误码（1009003003/1009003004/1009010004 都是），
+                // 统一按 code 前缀 1009 + 语义关键词判定，避免漏网。
+                val nonTzByMsg = m.contains("5gcmp") || m.contains("未查询到卡实例")
                     || m.contains("不在您的查询范围") || m.contains("非台州")
-                    || m.contains("授权范围不一致") || m.contains("授权范围不符")
-                    || code == 1009010004 || code == 1009003004) {
-                    return "⚠️ 该卡非台州电信开卡（不在查询范围内）"
+                    || m.contains("授权范围") || m.contains("客户范围")
+                    || m.contains("归属") || m.contains("未在您")
+                val nonTzByCode = code == 1009010004 || (code in 1009003000..1009003999)
+                if (nonTzByMsg || nonTzByCode) {
+                    // 尝试从错误消息里挖出卡所属地区，如「该物联网卡号属于杭州市」
+                    val region = extractRegionFromMsg(msg)
+                    val suffix = if (region != null) "（卡归属：$region）" else ""
+                    return "⚠️ 该卡非台州电信开卡（不在查询范围内）$suffix"
                 }
             }
             null
@@ -997,6 +1004,12 @@ object CtwingKeywordRouter {
     private fun isHtmlResponse(raw: String): Boolean {
         val t = raw.trimStart()
         return t.startsWith("<html") || t.startsWith("<!DOCTYPE") || t.contains("\$_ts")
+    }
+
+    /** 从 CTWing 错误消息里提取卡所属地区（如「属于杭州市」→「杭州市」）。 */
+    private fun extractRegionFromMsg(msg: String): String? {
+        val m = Regex("属于\\s*(\\S+?)(?:[，,。.]|\$)")
+        return m.find(msg)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() && it != "台州" && it != "台州市" }
     }
 
     /**
