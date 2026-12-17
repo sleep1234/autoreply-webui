@@ -6,9 +6,15 @@
 
 ## 〇、一句话总纲
 
-模块跑在**双开微信（user 999）**。关键词路由 → webViewMutex 串行化 SPA 调用 → 格式化回复。**evaluateJavascript 的返回值永远可能是双重 JSON 转义的**，解析前必须 strip 外层引号 + `\"` → `"`。
+模块跑在**双开微信（user 999）**。关键词路由 → webViewMutex 串行化 SPA 调用 → 格式化回复。
+**evaluateJavascript 的返回值永远可能是双重 JSON 转义的**，解析前必须 strip 外层引号 + `\"` → `"`。
 
-**非台州卡统一提醒**：所有操作（查询/诊断/解绑/批量IMEI）都要先过 `detectNonTaizhou(raw)`，命中错误码 `1009010004`（5GCMP 未纳管）或归属地 `commonRegionName` 非「台州」就返回提醒，不再继续操作。
+**非台州卡统一提醒**：所有操作（查询/诊断/解绑/批量IMEI）都先过 `detectNonTaizhou(raw)`。
+检测策略：
+1. 错误码 `1009xxx` 前缀（含 1009003003/1009003004/1009010004）或 msg 含授权范围/客户范围/归属/5GCMP/非台州 等关键词 → 非台州
+2. `commonRegionName` 非「台州」→ 非台州
+3. 返回反爬 HTML（`isHtmlResponse`）→ 非台州
+4. 从 msg 提取 `属于<地区>` 追加到提醒（如 `（卡归属：杭州市）`）
 
 ---
 
@@ -60,12 +66,12 @@ adb -s 127.0.0.1:5555 shell "su -c 'logcat -d -t 3000 2>/dev/null | grep \"AutoR
 
 | 文件 | 行数 | 职责 |
 |------|------|------|
-| `CtwingKeywordRouter.kt` | 952 | **命令路由 + 全部格式化**：status/renew/query/diagnose/rebind/batchIMEI 入口 + formatCardInfo/formatDiagnosis/executeRebind + parseCards/extractQueryError/extractBestResponse/checkApiError |
-| `CtwingFacade.kt` | 523 | **SPA 交互层**：pullToken/callServiceAndWait/ensureReady/forceRebuild/waitForSpaReady/waitForCtwingReady + webViewMutex/rebuildMutex |
-| `CtwingWebViewHook.kt` | 908 | **WebView 生命周期**：findForHost/steal/inject/evaluateJsForResult/forceReinject/finishAllShells |
-| `CtwingJsInjector.kt` | 732 | **注入 SPA 的 JS payload**：定义 `window.__ctwing = {queryCard,operationCommit,...}`，通过 Vue component tree 找 HTTP service |
-| `NativeHttp.kt` | 148 | **纯 HTTP GET**：basicInfo/diagnose/queryCard，token 持久化到文件 |
-| `MainHook.kt` | 261 | **入口**：handleLoadPackage + 消息捕获 + CTWing delay |
+| `CtwingKeywordRouter.kt` | ~1050 | **命令路由 + 全部格式化 + 非台州检测**：status/renew/query/diagnose/rebind/batchIMEI + formatCardInfo/formatDiagnosis/executeRebind + detectNonTaizhou/isHtmlResponse/extractRegionFromMsg + parseCards/extractQueryError/extractBestResponse/checkApiError |
+| `CtwingFacade.kt` | ~520 | **SPA 交互层**：pullToken/callServiceAndWait/ensureReady/forceRebuild/waitForSpaReady/waitForCtwingReady + webViewMutex/rebuildMutex |
+| `CtwingWebViewHook.kt` | ~910 | **WebView 生命周期**：findForHost/steal/inject/evaluateJsForResult/forceReinject/finishAllShells |
+| `CtwingJsInjector.kt` | ~730 | **注入 SPA 的 JS payload**：定义 `window.__ctwing = {queryCard,operationCommit,...}` |
+| `NativeHttp.kt` | ~150 | **纯 HTTP GET**：basicInfo/diagnose/queryCard，token 持久化 |
+| `MainHook.kt` | ~260 | **入口**：handleLoadPackage + 消息捕获 + CTWing delay |
 | `TokenKeepAlive.kt` | ~80 | **保活**：30s tick + 25min 刷新 |
 | `BufferedMessageTrigger.kt` | ~50 | **消息去重**：1.5s debounce + 5s max-wait |
 
@@ -112,8 +118,9 @@ webViewMutex.withLock {
         ├─ fireJs("window.__ctwing.queryCard('...')")
         └─ pollDshResult() 每 1s 轮询 window.__dshResult
 }
-→ extractQueryError(raw)  ← 检测 code≠0 业务错误 (需先 strip 双重转义!)
-→ extractBestResponse(raw) ← 提取 {status,body} wrapper 或 data/diag/dom
+→ ★ detectNonTaizhou(raw)       ← 非台州检测（最优先）
+→ extractQueryError(raw)         ← 检测 code≠0 业务错误 (需先 strip 双重转义!)
+→ extractBestResponse(raw)       ← 提取 {status,body} wrapper 或 data/diag/dom
 → formatCardInfo(bestResp)
 ```
 
@@ -122,11 +129,13 @@ webViewMutex.withLock {
 webViewMutex.withLock {
     NativeHttp.diagnose(token, iccid, id)
 }
+→ ★ detectNonTaizhou(body)       ← 非台州检测（最优先）
+→ checkApiError(body)             ← code≠0 错误
 → formatDiagnosis(body)
     ├─ root.getJSONObject("data")  ← 必须! data 在 code:0 下面
     ├─ 诊断项 (diagKeys): networkDisconnect/machineRebind/selfNetworkDisConnect/areaLimit/black
     ├─ SIM 状态数组: scardMainStatusDOS
-    ├─ 图标: inferIcon(status, conclusion)
+    ├─ 图标: inferIcon(status, conclusion) → 位置: project：conclusion icon
     ├─ judgment: <br/> 拆行 → key:value 空值跳过
     └─ 在线状态: onlineStatus
 ```
@@ -136,34 +145,48 @@ webViewMutex.withLock {
 parseCards → 回复"已收到 N 个号码"
 前置 quickTokenCheck() ← 在 webViewMutex 外! NativeHttp.basicInfo 探活
 → 过期: forceRebuild + pullToken
-webViewMutex.withLock {
-    for each card: executeRebind(card)
+
+for each card:
+    ↓ ★ 解绑前置 basicInfo 非台州检测（在 executeRebind 外，不占 mutex）
+    ├─ basicInfo(token, idType, card)
+    ├─ detectNonTaizhou(body)  ← JSON 里错误码/归属地
+    │   └─ isHtmlResponse(body) ?  ← 返回反爬 HTML 也是非台州信号
+    │   → 命中: 直接拦截，跳过 operationCommit
+    │
+    └─ webViewMutex.withLock { executeRebind(card) }
         ├─ 幂等检查 (30s 窗口)
-        ├─ callServiceAndWait("operationCommit", payload)
+        ├─ callServiceAndWait("operationCommit", payload, 15s)
         └─ 解析: {status,body:{code,data:{status,remark}}}
-}
+```
+
+#### 批量IMEI (batchIMEI)
+```
+for each card:
+    ├─ basicInfo(token, idType, card)
+    ├─ ★ detectNonTaizhou(body)   ← 非台州检测
+    ├─ checkApiError(body)         ← code≠0 错误
+    └─ extractImeisFromBasicInfo(body)
 ```
 
 ---
 
-## 四、evaluateJavascript 双重转义（本次查出的根因）
+## 四、evaluateJavascript 双重转义（核心陷阱）
 
 ### 现象
 调用 `evaluateJavascript("window.__ctwing.queryCard('...')", callback)` 后，callback 收到的字符串是**外层 JSON 包装**：
 
 ```
 实际 callback 收到: "{\"code\":1009010004,\"data\":null,...}"
-                                        ↑ 带反斜杠转义的 JSON 字符串
-  
+                                        ↑ 带反斜杠转义
+
 期望的原始值:      {"code":1009010004,"data":null,...}
 ```
 
 ### 为何必现
-X5/Chromium 的 `evaluateJavascript` 的 `ValueCallback<String>` **总是**把 JS 返回值用 `JSON.stringify()` 再包一层。这是 Chromium 引擎行为，不是 bug。
+X5/Chromium 的 `evaluateJavascript` 的 `ValueCallback<String>` **总是**把 JS 返回值用 `JSON.stringify()` 再包一层。
 
 ### 必须这样做
 ```kotlin
-// ✅ 正确：先 strip 再解析
 var json = raw.trim()
 if (json.startsWith("\"") && json.endsWith("\"")) {
     json = json.substring(1, json.length - 1)
@@ -172,16 +195,17 @@ json = json.replace("\\\"", "\"")
 val root = JSONObject(json)
 ```
 
-### 受影响函数（必须都做 strip）
-| 函数 | 文件 | 当前状态 |
-|------|------|---------|
+### 受影响函数
+| 函数 | 文件 | 状态 |
+|------|------|------|
 | `extractBestResponse()` | CtwingKeywordRouter | ✅ 已 strip |
 | `extractQueryError()` | CtwingKeywordRouter | ✅ 已 strip（2026-12-17） |
+| `detectNonTaizhou()` | CtwingKeywordRouter | ✅ 已 strip |
 | `pullTokenRaw()` | CtwingFacade | ✅ JSONTokener 容错 |
 | `pollDshResult()` | CtwingFacade | 返回原始值（上层处理） |
 | `executeRebind()` | CtwingKeywordRouter | ✅ JSONTokener 多层 unpeel |
 
-### ⚠️ 新增调用 evaluateJavascript 或 pollDshResult 返回值时，必须先 strip 再解析 JSON！
+**⚠️ 新增调用 evaluateJavascript 或 pollDshResult 返回值时，必须先 strip 再解析 JSON！**
 
 ---
 
@@ -191,16 +215,16 @@ val root = JSONObject(json)
 ```
 行序: header → cardID → machineRebind(IMEI) → scardMainStatusDOS → 激活/网络 → APN/DNN → 在线状态 → 机卡绑定
 ```
-- **SIM 状态**: `project：conclusion icon` (如 `SIM卡状态：在用 ✅`)
-- **APN/DNN**: 专用 `appendApnDnn()` — 拆 `,` `;` `\n` 成 key:value，空值跳过，两两一行
-- **图标**: `inferIcon(status, conclusion)` → 后用 `conclusion icon`
+- **SIM 状态**: `project：conclusion icon`（如 `SIM卡状态：在用 ✅`）
+- **APN/DNN**: 专用 `appendApnDnn()` — 拆 `,;\\n` 成 key:value，空值跳过，两两一行
+- **图标位置**: 结论后面（`conclusion icon`）
 - **机卡绑定**: conclusion 为 `0`/null 时不输出
 
 ### formatDiagnosis (诊断)
 ```
 header(cust+product) → 5项单项诊断 → scardMainStatusDOS → cardIDs → 在线状态
 ```
-- **图标位置**: `项目：结论 icon` (非 `icon 项目：结论`)
+- **图标位置**: `项目：结论 icon`（非 `icon 项目：结论`）
 - **judgment 空值跳过**: `key：value` 中 value 为空/0/null/- 不显示
 - **inferIcon 兜底**: conclusion 含 正常/成功/在用/未断网→✅, 失败/异常/未知/过期→⚠️
 
@@ -272,33 +296,83 @@ rebuildMutex → webViewMutex     ❌ 死锁！
 ### 解绑的特殊处理
 ```
 收到解绑命令
-├─ parseCards() → "已收到 N 个号码"
-
+├─ parseCards() → 回复"已收到 N 个号码"
+│
 ├─ quickTokenCheck()           ← ★ 在 webViewMutex 外！
 │   └─ NativeHttp.basicInfo 测 token
 │       → 过期: forceRebuild(40s) + pullToken
-
-└─ webViewMutex.withLock {
-       for each card: executeRebind(card)
-           └─ callServiceAndWait("operationCommit", payload, 15s)
-   }
+│
+├─ for each card: basicInfo + detectNonTaizhou  ← ★ 也在 mutex 外！
+│   └─ 非台州直接拦截，不后续 operationCommit
+│
+└─ webViewMutex.withLock { executeRebind(card) }
 ```
-**为什么不能把 quickTokenCheck 放 mutex 里？** forceRebuild 需 40-60s，持锁期间所有命令都卡死。
+**为什么不能放 mutex 里？** forceRebuild 需 40-60s + basicInfo 每张卡 ~1s，持锁期间所有命令卡死。
 
 ---
 
-## 八、卡号提取 parseCards()
+## 八、非台州卡统一检测
+
+### detectNonTaizhou(raw) — 三层检测
+
+```kotlin
+// 第 1 层：错误码 + 错误消息
+code != 0 且 (code 前缀 1009xxx 或 msg 含授权范围/客户范围/归属/5GCMP/非台州/未在您)
+→ ⚠️ 该卡非台州电信开卡（不在查询范围内）（卡归属：<extractRegionFromMsg>）
+
+// 第 2 层：成功返回里的归属地
+data.simBasicInfoRespVO.commonRegionName 非「台州」
+→ ⚠️ 该卡归属地非台州（<region>）
+
+// 第 3 层（仅解绑路径）：isHtmlResponse(body)
+basicInfo 返回 <html>...$_ts 反爬页面（非 JSON）
+→ ⚠️ 该卡非台州电信开卡（不在查询范围内）
+```
+
+### 错误码覆盖（不要逐个穷举，用前缀 + 关键词双保险）
+
+```
+code 前缀: 1009003000..1009003999  ← 覆盖所有 1009003xxx 变体
+显式: code == 1009010004           ← 5GCMP 未纳管
+
+msg 关键词: 5gcmp / 未查询到卡实例 / 不在您的查询范围 / 非台州
+            / 授权范围 / 客户范围 / 归属 / 未在您
+```
+
+### extractRegionFromMsg(msg)
+```kotlin
+Regex("属于\\s*(\\S+?)")  → 提取「杭州市」等
+// 排除 台州/台州市（台州卡会走正常流程）
+```
+
+### isHtmlResponse(raw)
+```kotlin
+trimStart().startsWith("<html") || .startsWith("<!DOCTYPE") || .contains("\$_ts")
+// $_ts 是 CTT 反爬标记（注意 Kotlin 字符串模板转义: "\$_ts"）
+```
+
+### 当前所有接入点
+
+| 操作 | 检测位置 | 结果 |
+|------|---------|------|
+| 查询 | callServiceAndWait 返回 raw 后 | 非台州 → 直接回复，不格式化 |
+| 诊断 | NativeHttp.diagnose 返回 body 后 | 同上 |
+| 解绑 | 每张卡 basicInfo 返回后（mutex 外）| 拦截后跳过 operationCommit |
+| 批量IMEI | 每张卡 basicInfo 返回后 | 标记该卡非台州 |
+
+---
+
+## 九、卡号提取 parseCards()
 
 ```kotlin
 ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 接入号: Regex("1\\d{12}")      // 1 开头，恰好 13 位
 ```
-
 顺序保持输入顺序。ICCID 覆盖的区域不再被接入号匹配（去重）。
 
 ---
 
-## 九、已知问题清单
+## 十、已知问题清单
 
 | # | 问题 | 状态 |
 |---|------|------|
@@ -307,10 +381,12 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 3 | 覆盖安装后必须 kill -9 双开进程（否则 handleLoadPackage 不触发）| 已知 |
 | 4 | 本机到 GitHub TLS 经常断（需走 10808 代理 push）| 已知 |
 | 5 | Maven Central 偶尔 429 限流导致 CI 失败 | 重新触发即可 |
+| 6 | `$_ts` 是 Kotlin 字符串模板关键字 — isHtmlResponse 里必须转义 `"\$_ts"` | 已修复（2026-12-17） |
+| 7 | CTWing 非台州错误码有 1009003003/1009003004/1009010004 等多种，不能穷举 | 已改前缀匹配（2026-12-17） |
 
 ---
 
-## 十、Git 操作与 push
+## 十一、Git 操作与 push
 
 ```bash
 # 正常推送（本机到 GitHub 经常 TLS 断）
@@ -322,4 +398,4 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 ---
 
-> 最后更新: 2026-12-17（全量重写，覆盖所有数据流、双重转义陷阱、格式化规则、锁模型）
+> 最后更新: 2026-12-17（非台州统一检测/错误码前缀匹配/归属地提取/HTML拦截/解绑前置basicInfo/全覆盖核查）
