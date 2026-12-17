@@ -996,7 +996,7 @@ object CtwingKeywordRouter {
      */
     private fun isHtmlResponse(raw: String): Boolean {
         val t = raw.trimStart()
-        return t.startsWith("<html") || t.startsWith("<!DOCTYPE") || t.contains("$_ts")
+        return t.startsWith("<html") || t.startsWith("<!DOCTYPE") || t.contains("\$_ts")
     }
 
     /**
