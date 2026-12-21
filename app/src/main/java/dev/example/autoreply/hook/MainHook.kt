@@ -182,9 +182,6 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
 
                 // ---- CTWing keyword routing ----
                 val ctwHandled = CtwingKeywordRouter.tryHandle(target) { replyText ->
-                    val delayMs = (2_000L..5_000L).random()
-                    XposedBridge.log("[AutoReply] CTWing delay ${delayMs}ms")
-                    kotlinx.coroutines.delay(delayMs)
                     XposedBridge.log("[AutoReply] CTWing reply: $replyText")
                     pendAt()
                     hook.sendText(talker, wrapReply(replyText))
@@ -203,10 +200,6 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
                     💡 使用方式：@我 + 命令，例如：
                     @我 查询 89860012345678901234
                 """.trimIndent()
-
-                val delayMs = (2_000L..5_000L).random()
-                XposedBridge.log("[AutoReply] delaying ${delayMs}ms before reply")
-                kotlinx.coroutines.delay(delayMs)
 
                 XposedBridge.log("[AutoReply] sending reply: ${reply.take(60)}…")
                 pendAt()
