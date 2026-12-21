@@ -218,7 +218,6 @@ object CtwingKeywordRouter {
                             val body = NativeHttp.basicInfo(token, idType, card)
                             // 非台州卡两种信号：① JSON 里错误码/归属地 ② 返回反爬 HTML（无 JSON）
                             val nonTz = detectNonTaizhou(body)
-                                ?: if (isHtmlResponse(body)) "⚠️ 该卡非台州电信开卡（不在查询范围内）" else null
                             if (nonTz != null) {
                                 results.add("$card（$label） → $nonTz")
                                 continue
@@ -951,6 +950,8 @@ object CtwingKeywordRouter {
      * @return 非台州提示文案；是台州卡返回 null。
      */
     private fun detectNonTaizhou(raw: String): String? {
+        // 0. 反爬 HTML 页 → 非台州（CTWing 对非授权卡直接返回 HTML 而非 JSON）
+        if (isHtmlResponse(raw)) return "⚠️ 该卡非台州电信开卡（不在查询范围内）"
         // 1. 错误码 / 错误消息
         val apiErr = runCatching {
             var json = raw.trim()

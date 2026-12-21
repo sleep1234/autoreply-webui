@@ -56,8 +56,14 @@ adb shell "am start --user 999 -n com.tencent.mm/.ui.LauncherUI"
 
 ### 日志（无文件，全在 logcat）
 
+⚠️ **必须用 `root_exec` 工具（Android 侧真 root，走 KernelSU 的 dsh-root-bridge），不能用 `adb shell su -c`（那是 DSH proot 假 root，抓不到模块日志）。**
+
 ```bash
-adb -s 127.0.0.1:5555 shell "su -c 'logcat -d -t 3000 2>/dev/null | grep \"AutoReply\|CTWing-Facade\|CTWing-Router\|CTWing-WebView\" | grep -v findForHost'"
+# 正确：root_exec（LSPosedFramework / 模块 tag 都能看到）
+root_exec "logcat -d 2>/dev/null | grep -E 'AutoReply|CTWing|TokenKeepAlive|LSPosedFramework.*autoreply' | grep -v findForHost | tail -60"
+
+# 错误（不要用）：adb shell su -c（proot 假 root，看不到 LSPosed 日志）
+# adb -s 127.0.0.1:5555 shell "su -c 'logcat -d ...'"  ← 禁止！
 ```
 
 ---
@@ -409,7 +415,7 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 |---|------|------|
 | 1 | CTWing 回复有人工延迟 2~5s（MainHook L176）| 未改 |
 | 2 | 黑名单:已订购无图标（用户确认不改）| 不改 |
-| 3 | 覆盖安装后必须 kill -9 双开进程（否则 handleLoadPackage 不触发）| 已知 |
+| 3 | 覆盖安装后必须 kill -9 双开进程，**并验证主进程注入**：kill 后 LSPosed 可能漏注入主进程（只注入 appbrand1 等子进程），表现为发命令无反应。验证方法：`root_exec "grep -l autoreply /proc/<主进程pid>/maps"`，无输出=未注入，需再 kill 重启 | 已知 |
 | 4 | 本机到 GitHub TLS 经常断（需走 10808 代理 push）| 已知 |
 | 5 | Maven Central 偶尔 429 限流导致 CI 失败 | 重新触发即可 |
 | 6 | `$_ts` 是 Kotlin 字符串模板关键字 — isHtmlResponse 里必须转义 `"\$_ts"` | 已修复（2026-12-17） |
