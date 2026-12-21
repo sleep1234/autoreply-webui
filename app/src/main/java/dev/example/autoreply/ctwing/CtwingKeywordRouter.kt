@@ -30,6 +30,23 @@ object CtwingKeywordRouter {
     private const val REBIND_IDEMPOTENT_WINDOW_MS = 30_000L
 
     /**
+     * 判断一条消息是否为 CTWing 命令（轻量关键词预判，供即时回执用）。
+     * 与 [tryHandle] 的关键词判断保持一致，避免重复逻辑。
+     */
+    fun isCommand(raw: String): Boolean {
+        var content = raw.replaceFirst(Regex("^wxid_\\w+:"), "").trim()
+        content = content.replaceFirst(Regex("^@\\S+[\\s\u2005]+"), "").trim()
+        if (content.isEmpty()) return false
+        val lower = content.lowercase()
+        return lower.contains("解绑")
+            || lower.contains("批量获取imei") || lower.contains("批量查imei")
+            || lower.contains("诊断") || lower.contains("diagnose")
+            || lower.contains("查询") || lower.contains("查卡") || lower.contains("query")
+            || lower.contains("续期") || lower.contains("renew") || lower.contains("刷新token")
+            || lower.contains("状态") || lower.contains("status") || lower.contains("自检")
+    }
+
+    /**
      * Attempt to handle a message. Returns true if the message matched a
      * CTWing command and a reply was (or will be) sent.
      *

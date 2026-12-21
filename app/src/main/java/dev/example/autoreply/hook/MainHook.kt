@@ -171,6 +171,15 @@ class MainHook : IXposedHookZygoteInit, IXposedHookLoadPackage {
                     }
                 }
 
+                // ---- 即时回执：CTWing 命令先秒回"已收到"，让用户知道消息被捕获 ----
+                val isCtwCmd = content?.let { CtwingKeywordRouter.isCommand(it) } ?: false
+                if (isCtwCmd) {
+                    val ack = "🔄 已收到，正在处理中…"
+                    XposedBridge.log("[AutoReply] instant ack: $ack")
+                    pendAt()
+                    hook.sendText(talker, wrapReply(ack))
+                }
+
                 // ---- CTWing keyword routing ----
                 val ctwHandled = CtwingKeywordRouter.tryHandle(target) { replyText ->
                     val delayMs = (2_000L..5_000L).random()
