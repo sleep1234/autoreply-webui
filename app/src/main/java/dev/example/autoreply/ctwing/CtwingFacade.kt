@@ -174,15 +174,20 @@ object CtwingFacade {
                 // （续期后 SPA 刚回到 web-apps/ 时 __ctwing 可能还没注入完成，直接 fire 会静默失败）
                 XposedBridge.log("$TAG ensureReady: pool stable at ${url.take(80)}, re-injecting")
                 CtwingWebViewHook.forceReinject(wv)
-                return waitForCtwingReady(wv, timeoutMs)
-            }
-            // On wxLogin intermediate page — wait a bit then recheck
-            XposedBridge.log("$TAG ensureReady: on wxLogin, waiting for SPA…")
-            kotlinx.coroutines.delay(3_000L)
-            val url2 = try { wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: "" } catch (_: Exception) { "" }
-            if (url2.contains("web-apps") && !url2.contains("wxLogin")) {
-                CtwingWebViewHook.forceReinject(wv)
-                return waitForCtwingReady(wv, timeoutMs)
+                if (waitForCtwingReady(wv, 10_000L)) return true
+                // ★ X5 sandboxed renderer may have been killed — URL is cached
+                //   but V8 is dead. Fall through to rebuild rather than abort.
+                XposedBridge.log("$TAG ensureReady: __ctwing probe failed (V8 dead?), falling back to rebuild")
+            } else {
+                // On wxLogin intermediate page — wait a bit then recheck
+                XposedBridge.log("$TAG ensureReady: on wxLogin, waiting for SPA…")
+                kotlinx.coroutines.delay(3_000L)
+                val url2 = try { wv.javaClass.getMethod("getUrl").invoke(wv) as? String ?: "" } catch (_: Exception) { "" }
+                if (url2.contains("web-apps") && !url2.contains("wxLogin")) {
+                    CtwingWebViewHook.forceReinject(wv)
+                    if (waitForCtwingReady(wv, 10_000L)) return true
+                    XposedBridge.log("$TAG ensureReady: wxLogin→SPA ok but __ctwing dead, fallback to rebuild")
+                }
             }
         }
         return rebuildAndWait(timeoutMs)

@@ -51,11 +51,9 @@ object TokenKeepAlive {
 
     /** 单次检测：判断 WebView 死活 + 是否需要刷新。 */
     internal suspend fun tick() {
-        val alive = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn") != null
-        val due = (System.currentTimeMillis() - lastRefreshAt) >= REFRESH_INTERVAL_MS
-
-        if (!alive) {
-            // WebView 死了 → 立即重建
+        val wv = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn")
+        if (wv == null) {
+            // WebView Java 对象都找不到了 → 立即重建
             XposedBridge.log("$TAG WebView dead, forcing rebuild now")
             val ok = CtwingFacade.forceRebuild(40_000L)
             if (ok) {
@@ -68,7 +66,30 @@ object TokenKeepAlive {
             return
         }
 
-        // WebView 存活：到 30 分钟才刷新（reload OAuth 换新 token）
+        // ★ X5 sandboxed renderer process 可能已被 Android 杀掉，
+        //   而 Java WebView 对象 getUrl() 仍返回缓存 URL。
+        //   findForHost 命中不代表 V8 引擎活着：必须发 JS 探针验证。
+        val jsAlive = runCatching {
+            val r = CtwingWebViewHook.evaluateJsForResult(wv,
+                "(function(){return 'pong';})()", 3_000L)
+            r != null && r.contains("pong")
+        }.getOrDefault(false)
+
+        if (!jsAlive) {
+            XposedBridge.log("$TAG WebView JS dead (sandbox killed), forcing rebuild now")
+            val ok = CtwingFacade.forceRebuild(40_000L)
+            if (ok) {
+                CtwingFacade.pullToken()
+                lastRefreshAt = System.currentTimeMillis()
+                XposedBridge.log("$TAG rebuilt after JS-dead detection + token pulled")
+            } else {
+                XposedBridge.log("$TAG JS-dead rebuild failed, will retry next tick")
+            }
+            return
+        }
+
+        val due = (System.currentTimeMillis() - lastRefreshAt) >= REFRESH_INTERVAL_MS
+        // WebView 存活 + JS 活着：到 30 分钟才刷新（reload OAuth 换新 token）
         if (due) {
             XposedBridge.log("$TAG WebView alive, refreshing token (30min interval)")
             val ok = CtwingFacade.forceRebuild(40_000L)
