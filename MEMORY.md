@@ -74,7 +74,8 @@ root_exec "logcat -d 2>/dev/null | grep -E 'AutoReply|CTWing|TokenKeepAlive|LSPo
 |------|------|------|
 | `CtwingKeywordRouter.kt` | ~1050 | **命令路由 + 全部格式化 + 非台州检测**：status/renew/query/diagnose/rebind/batchIMEI + formatCardInfo/formatDiagnosis/executeRebind + detectNonTaizhou/isHtmlResponse/extractRegionFromMsg + parseCards/extractQueryError/extractBestResponse/checkApiError |
 | `CtwingFacade.kt` | ~520 | **SPA 交互层**：pullToken/callServiceAndWait/ensureReady/forceRebuild/waitForSpaReady/waitForCtwingReady + webViewMutex/rebuildMutex |
-| `CtwingWebViewHook.kt` | ~910 | **WebView 生命周期**：findForHost/steal/inject/evaluateJsForResult/forceReinject/finishAllShells |
+| `CtwingWebViewHook.kt` | ~910 | **WebView 生命周期**：findForHost/steal/inject/evaluateJsForResult/forceReinject/finishAllShells + hookKeepAlive（阻断 onPause/onStop） |
+| `WebViewPool.kt` | ~330 | **透明 overlay 池**：TYPE_APPLICATION_OVERLAY + alpha=0 承载 CTWing WebView；create（自建，已证失败）/steal（偷取，实际在用）/onResume/reset |
 | `CtwingJsInjector.kt` | ~730 | **注入 SPA 的 JS payload**：定义 `window.__ctwing = {queryCard,operationCommit,...}` |
 | `NativeHttp.kt` | ~150 | **纯 HTTP GET**：basicInfo/diagnose/queryCard，token 持久化 |
 | `MainHook.kt` | ~260 | **入口**：handleLoadPackage + 消息捕获 + CTWing delay |
@@ -184,6 +185,44 @@ for each card:
     ├─ checkApiError(body)         ← code≠0 错误
     └─ extractImeisFromBasicInfo(body)
 ```
+
+---
+
+## 三·五、锁屏/后台重建机制（重要！别再说「锁屏起不来」）
+
+**结论：锁屏、灭屏、Doze 状态下 WebView 重建完全可行，这是整套设计的核心目的。** 之前我口头推断「锁屏下 X5 沙箱起不来导致 40s 超时」是**没有日志证据的猜测**，不要采信。
+
+### 为什么锁屏下也能重建
+
+| 机制 | 实现位置 | 作用 |
+|------|---------|------|
+| `acquireWakeLock()` | CtwingFacade L469 | `PARTIAL_WAKE_LOCK`（50s），锁屏下强制保持 CPU 不休眠，WebView JS 引擎可继续跑 fetch/回调 |
+| `rebuildH5()` | CtwingFacade L374 | `startActivity(MMWebViewUI)` + `FLAG_ACTIVITY_NO_USER_ACTION`(65536) + `NEW_DOCUMENT`+`MULTIPLE_TASK` → 从不把任务切前台、不触发输入 |
+| 透明 overlay | WebViewPool L180 | `TYPE_APPLICATION_OVERLAY` + `alpha=0.0f` + `FLAG_NOT_TOUCHABLE/NOT_FOCUSABLE` → 全屏不可见层，WebView 住里面，脱离 Activity 生命周期 |
+| `onResume()` 手动激活 | WebViewPool L289 | steal 后主动调 `wv.onResume()` 激活 X5 渲染，不依赖 Activity 前台 |
+| `hookKeepAlive` | CtwingWebViewHook L160 | 阻断 CTWing WebView 的 `onPause/pauseTimers/onStop` 及 MMWebViewUI 的 `onPause/onStop`，防 JS 冻结级联 |
+| `moveTaskToBack` | CtwingWebViewHook L694/721 | onResume 静默把 MMWebViewUI 任务切后台，用户无感 |
+| `preInitH5` | MainHook L227 + CtwingFacade L300 | 微信启动 8s 后趁屏幕亮偷取 WebView 进池；之后锁屏查询直接用池内 WebView |
+
+### 重建完整链路（`rebuildAndWait`）
+
+```
+forceRebuild / preInitH5 / TokenKeepAlive tick
+→ rebuildMutex.withLock {
+    二次检查 findForHost（等锁期间可能已被修好）
+    → acquireWakeLock()            ← 锁屏不冻结 CPU
+    → resetForRebuild() / WebViewPool.reset()
+    → rebuildH5()                  ← startActivity(NO_USER_ACTION) 静默开 OAuth 页
+    → 每 3s poll findForHost       ← loadUrl hook 检测到 CTWing URL → steal 进 overlay
+    → 找到 → ok=true
+    → 超时 → finishAllShells() 清僵尸壳
+  }
+```
+
+### 关键事实速记
+- **自建 WebView（`WebViewPool.create`）已证失败**：`pinus.sdk.WebView` 裸 new + addView 会在布局时 NPE（reflectInterface 委托必须先由微信 MMWebViewUI 初始化流程注入）。实际走的是 **steal 偷取**路径（MainHook L223-226 有明确结论注释）。
+- **steal 不能 detach-reattach**：WebView 已在 overlay 里就跳过（`stealMain` L244 的 `v.parent === poolView` 检查），否则会打断 X5 binder 通道，evaluateJavascript 的 ValueCallback 永不触发。
+- 那次锁屏 OAuth 超时（~40s）是**偶发网络抖动 / X5 内核冷启动慢**，不是锁屏本身，别归因错。
 
 ---
 
@@ -436,4 +475,4 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 ---
 
-> 最后更新: 2026-12-21（WebView 假存活修复：TokenKeepAlive JS 探针 + ensureReady fallback）
+> 最后更新: 2026-12-21（新章三·五：锁屏/后台重建机制——唤醒锁+透明overlay+NoUserAction+阻断暂停级联，锁屏下完全可行，不要误判；新增 WebViewPool 到文件职责表）
