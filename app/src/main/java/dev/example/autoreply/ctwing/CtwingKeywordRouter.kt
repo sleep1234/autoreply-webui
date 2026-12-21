@@ -513,8 +513,12 @@ object CtwingKeywordRouter {
             val msg = root.optString("msg", "")
             val data = root.opt("data")
             if (code != 0 && msg.isNotBlank() && (data == null || data === org.json.JSONObject.NULL)) {
-                // 友好化：把"不在您的查询范围内"改成"非台州电信开卡"
-                msg.replace("不在您的查询范围内", "非台州电信开卡")
+                // 友好化：去掉 CTWing 内部接口名前缀（如 "接口:prodInstQueryByAuth,返回结果:"），
+                // 只留人话。两类实际 msg：
+                //   有前缀 → "未查询到卡实例信息，目前仅提供5GCMP平台纳管的卡号查询"
+                //   无前缀 → "您当前归属浙江省台州市，与该卡号授权范围不一致，无法进行查询！"
+                val clean = msg.replace(Regex("接口:[^,]*,\\s*返回结果:\\s*"), "").trim()
+                clean.replace("不在您的查询范围内", "非台州电信开卡")
             } else null
         } catch (_: Exception) { null }
     }
@@ -960,9 +964,13 @@ object CtwingKeywordRouter {
      * 统一判断「非台州卡」：所有操作（查询/诊断/解绑/批量IMEI）都要走这个检查。
      *
      * 命中场景：
-     *  1. 错误码 1009010004（未查询到卡实例信息，仅提供 5GCMP 平台纳管的卡）
-     *  2. 错误消息含「不在您的查询范围」「非台州」等
-     *  3. 成功返回里归属地 commonRegionName 非「台州」
+     *  1. 错误码 1009003xxx（授权范围不一致，如 1009003004）+ msg 含 范围/归属/授权 等关键词
+     *  2. 成功返回里归属地 commonRegionName 非「台州」
+     *  3. 反爬 HTML 页（isHtmlResponse，非台州卡 basicInfo 直接返回 HTML）
+     *
+     * ★ 注意不要把「查不到」误判为「非台州」：
+     *   1009010004（未查询到卡实例，仅 5GCMP 纳管）≠ 非台州，
+     *   卡号输错/未纳管也可能触发，交给下游 extractQueryError 直接展示原始错误。
      *
      * @return 非台州提示文案；是台州卡返回 null。
      */
@@ -979,14 +987,15 @@ object CtwingKeywordRouter {
             val msg = root.optString("msg", "")
             if (code != 0) {
                 val m = msg.lowercase()
-                // 非台州卡信号：CTWing 用 1009xxx 系列错误码 + 归属/授权/客户/范围 等关键词。
-                // 不要逐个穷举错误码（1009003003/1009003004/1009010004 都是），
-                // 统一按 code 前缀 1009 + 语义关键词判定，避免漏网。
-                val nonTzByMsg = m.contains("5gcmp") || m.contains("未查询到卡实例")
-                    || m.contains("不在您的查询范围") || m.contains("非台州")
+                // 非台州卡信号：必须带明确的「地区/授权范围不一致」语义。
+                //   - 1009003xxx = 授权范围/归属类（如 1009003004「授权范围不一致」）
+                //   - msg 含 授权范围/不在您的查询范围/客户范围/非台州/归属/未在您
+                // ★「查不到」≠「非台州」：1009010004「未查询到卡实例(仅5GCMP纳管)」
+                //   是卡号有误/未纳管，不是地区不符，交给下游 extractQueryError 提示「查不到」。
+                val nonTzByMsg = m.contains("不在您的查询范围") || m.contains("非台州")
                     || m.contains("授权范围") || m.contains("客户范围")
                     || m.contains("归属") || m.contains("未在您")
-                val nonTzByCode = code == 1009010004 || (code in 1009003000..1009003999)
+                val nonTzByCode = code in 1009003000..1009003999
                 if (nonTzByMsg || nonTzByCode) {
                     // 尝试从错误消息里挖出卡所属地区，如「该物联网卡号属于杭州市」
                     val region = extractRegionFromMsg(msg)
