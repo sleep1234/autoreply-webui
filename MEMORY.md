@@ -72,7 +72,7 @@ adb -s 127.0.0.1:5555 shell "su -c 'logcat -d -t 3000 2>/dev/null | grep \"AutoR
 | `CtwingJsInjector.kt` | ~730 | **注入 SPA 的 JS payload**：定义 `window.__ctwing = {queryCard,operationCommit,...}` |
 | `NativeHttp.kt` | ~150 | **纯 HTTP GET**：basicInfo/diagnose/queryCard，token 持久化 |
 | `MainHook.kt` | ~260 | **入口**：handleLoadPackage + 消息捕获 + CTWing delay |
-| `TokenKeepAlive.kt` | ~80 | **保活**：30s tick + 25min 刷新 |
+| `TokenKeepAlive.kt` | ~105 | **保活**：30s tick + 30min 刷新 + JS 探针（检测 sandbox 被杀） |
 | `BufferedMessageTrigger.kt` | ~50 | **消息去重**：1.5s debounce + 5s max-wait |
 
 ---
@@ -108,6 +108,17 @@ webViewMutex.withLock {
     pullToken()           ← evaluateJavascript 读 cookie ACCESS_TOKEN
 }
 → 回复: ✅ 续期完成 + 新旧 token 对比
+```
+
+#### TokenKeepAlive 探针
+```
+每 30s tick：
+  findForHost("tywlonestop.ctwing.cn")
+    → null? forceRebuild
+    → 命中? evaluateJsForResult("(function(){return 'pong';})()", 3s)
+        → 失败? X5 sandbox 进程已被 Android 杀 (V8 死了但 Java 壳活着)
+          → 立即 forceRebuild (2026-12-21)
+        → 成功? 真正存活，满 30 分钟才刷新 token
 ```
 
 #### 查询 (query)
@@ -171,6 +182,25 @@ for each card:
 ---
 
 ## 四、evaluateJavascript 双重转义（核心陷阱）
+
+### 关键陷阱：WebView 假存活（僵尸 WebView）
+
+```
+现象：运行久了 evaluateJavascript 超时，重启微信才恢复
+根因：X5 的 sandboxed renderer 进程 (xweb_sandboxed_process_0)
+      被 Android 杀掉后，Java WebView 对象还活着，
+      getUrl() 仍返回缓存的 web-apps/ URL —— 但 V8 引擎已经没了。
+      旧代码只靠 findForHost(URL 命中) 判定存活 → 误判为 alive，
+      TokenKeepAlive 永不 rebuild，命令 fireJs 后 callback 永不触发 → 超时。
+
+修复（2026-12-21）：
+  1. TokenKeepAlive.tick() 在 findForHost 命中后，再发 'pong' 探针
+     (evaluateJsForResult 3s 短超时) 验证 V8 真活着。
+     探针失败 → 视为 dead → forceRebuild。
+  2. CtwingFacade.ensureReady() 里 waitForCtwingReady 失败
+     （URL 正确但 __ctwing 探不到）→ fallback 到 rebuildAndWait，
+     不再直接 return false。
+```
 
 ### 现象
 调用 `evaluateJavascript("window.__ctwing.queryCard('...')", callback)` 后，callback 收到的字符串是**外层 JSON 包装**：
@@ -272,7 +302,8 @@ forceRebuild → reloadOAuthOnPool (loadUrl OAuth)
 → 查询: ensureReady 被调用
 → findForHost 命中，URL 在 web-apps/
 → forceReinject(wv)  ← evaluateJavascript 异步注入 __ctwing
-→ waitForCtwingReady(wv, timeoutMs)  ← ★ 关键！轮询等 __ctwing.queryCard 可调用
+→ waitForCtwingReady(wv, 10s)  ← ★ 关键！轮询等 __ctwing.queryCard 可调用
+    → 失败? fallback 到 rebuildAndWait（2026-12-21 修复：不再直接 return false）
 → fireJs 成功
 ```
 
@@ -383,6 +414,7 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 5 | Maven Central 偶尔 429 限流导致 CI 失败 | 重新触发即可 |
 | 6 | `$_ts` 是 Kotlin 字符串模板关键字 — isHtmlResponse 里必须转义 `"\$_ts"` | 已修复（2026-12-17） |
 | 7 | CTWing 非台州错误码有 1009003003/1009003004/1009010004 等多种，不能穷举 | 已改前缀匹配（2026-12-17） |
+| 8 | WebView 运行久了带病活（X5 sandbox 被杀但 Java 壳还在，TokenKeepAlive 误判存活） | 已修复：JS 探针验证 V8 存活 + ensureReady fallback（2026-12-21） |
 
 ---
 
@@ -398,4 +430,4 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 ---
 
-> 最后更新: 2026-12-17（非台州统一检测/错误码前缀匹配/归属地提取/HTML拦截/解绑前置basicInfo/全覆盖核查）
+> 最后更新: 2026-12-21（WebView 假存活修复：TokenKeepAlive JS 探针 + ensureReady fallback）
