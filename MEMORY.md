@@ -413,9 +413,9 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 
 | # | 问题 | 状态 |
 |---|------|------|
-| 1 | CTWing 回复有人工延迟 2~5s（MainHook L176）| 未改 |
+| 1 | CTWing 回复有人工延迟 2~5s | 已去掉（2026-12-21），并加了「秒回🔄已收到」即时回执 |
 | 2 | 黑名单:已订购无图标（用户确认不改）| 不改 |
-| 3 | 覆盖安装后必须 kill -9 双开进程，**并验证主进程注入**：kill 后 LSPosed 可能漏注入主进程（只注入 appbrand1 等子进程），表现为发命令无反应。验证方法：`root_exec "grep -l autoreply /proc/<主进程pid>/maps"`，无输出=未注入，需再 kill 重启 | 已知 |
+| 3 | 覆盖安装后必须 kill -9 双开进程，**并验证主进程注入**：kill 后 LSPosed 可能漏注入主进程（只注入 appbrand1 等子进程），表现为发命令无反应。⚠️ 验证注入**不能**用 `grep autoreply /proc/PID/maps`（模块从 LSPosed 路径加载，maps 不含 autoreply 字面量，会误报 NOT INJECTED）。**正确判据**：`root_exec "logcat -d | grep <pid> | grep dev.example.autoreply"` 有无输出 | 已知 |
 | 4 | 本机到 GitHub TLS 经常断（需走 10808 代理 push）| 已知 |
 | 5 | Maven Central 偶尔 429 限流导致 CI 失败 | 重新触发即可 |
 | 6 | `$_ts` 是 Kotlin 字符串模板关键字 — isHtmlResponse 里必须转义 `"\$_ts"` | 已修复（2026-12-17） |
