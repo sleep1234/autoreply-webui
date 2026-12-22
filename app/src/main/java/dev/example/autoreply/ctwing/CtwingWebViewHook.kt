@@ -690,7 +690,7 @@ object CtwingWebViewHook {
                             val isCtwingOauth = rawUrl.contains("open.weixin.qq.com/connect/oauth2")
                                 || rawUrl.contains("tywl.crm.189.cn")
                                 || rawUrl.contains(CTWING_URL_MARKER)
-                            if (isCtwingOauth) {
+                            if (isCtwingOauth && silentOauthInProgress) {
                                 activity.moveTaskToBack(true)
                                 log("silent: MMWebViewUI.onResume CTWing → moveTaskToBack immediately")
                             }
@@ -717,7 +717,7 @@ object CtwingWebViewHook {
                         val isCtwingOauth = rawUrl.contains("open.weixin.qq.com/connect/oauth2")
                             || rawUrl.contains("tywl.crm.189.cn")
                             || rawUrl.contains(CTWING_URL_MARKER)
-                        if (isCtwingOauth) {
+                        if (isCtwingOauth && silentOauthInProgress) {
                             activity.moveTaskToBack(true)
                             log("silent: WebViewUI.onResume CTWing → moveTaskToBack immediately")
                         }
@@ -817,6 +817,11 @@ object CtwingWebViewHook {
 
     private var scanAttempts = 0
     private val MAX_RESCAN = 20  // 20 × 3s = 60s max waiting for OAuth→wxLogin
+
+    /** 模块自己发起的静默 OAuth 正在进行中。为 true 时 onResume 才压后台；
+     *  用户手动打开 CTWing 页面时此 flag 为 false，不会被踢回桌面。 */
+    @Volatile
+    var silentOauthInProgress = false
 
     /** Inject payload into a WebView that we know should be CTWing. */
     private fun injectIfCtwing(webView: Any) {

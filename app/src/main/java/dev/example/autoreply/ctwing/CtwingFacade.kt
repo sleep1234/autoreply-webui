@@ -217,22 +217,27 @@ object CtwingFacade {
     /** Pull token from SPA. Deletes stale comment about IPC. */
     suspend fun forceRebuild(timeoutMs: Long = 40_000L): Boolean = rebuildMutex.withLock {
         XposedBridge.log("$TAG force rebuild (token expired)")
-        // reload OAuth 换新 token，WebView 存活→reload 池内 WebView，否则→rebuild
-        val wv = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn")
-        val ok = if (wv != null) {
-            XposedBridge.log("$TAG forceRebuild: reload OAuth on existing WebView")
-            reloadOAuthOnPool(wv)
-            // ★ 关键修复：不能只 delay 8s 就返回。必须等到 SPA 真正加载完
-            //   （URL 从 wxLogin 跳回 web-apps/ 才算 OAuth 完成、cookie 已写入），
-            //   否则紧随其后的 pullToken 会在 OAuth 中转页 evaluateJavascript
-            //   一直等到超时（拿不到 ACCESS_TOKEN）。
-            waitForSpaReady(wv, timeoutMs)
-        } else {
-            rebuildAndWait(timeoutMs)
+        CtwingWebViewHook.silentOauthInProgress = true
+        try {
+            // reload OAuth 换新 token，WebView 存活→reload 池内 WebView，否则→rebuild
+            val wv = CtwingWebViewHook.findForHost("tywlonestop.ctwing.cn")
+            val ok = if (wv != null) {
+                XposedBridge.log("$TAG forceRebuild: reload OAuth on existing WebView")
+                reloadOAuthOnPool(wv)
+                // ★ 关键修复：不能只 delay 8s 就返回。必须等到 SPA 真正加载完
+                //   （URL 从 wxLogin 跳回 web-apps/ 才算 OAuth 完成、cookie 已写入），
+                //   否则紧随其后的 pullToken 会在 OAuth 中转页 evaluateJavascript
+                //   一直等到超时（拿不到 ACCESS_TOKEN）。
+                waitForSpaReady(wv, timeoutMs)
+            } else {
+                rebuildAndWait(timeoutMs)
+            }
+            // 重置 token 缓存时间戳，强制下次 pullToken 从 WebView 重读新 token
+            lastTokenPullAt = 0L
+            return ok
+        } finally {
+            CtwingWebViewHook.silentOauthInProgress = false
         }
-        // 重置 token 缓存时间戳，强制下次 pullToken 从 WebView 重读新 token
-        lastTokenPullAt = 0L
-        return ok
     }
 
     /**
@@ -304,13 +309,18 @@ object CtwingFacade {
                 XposedBridge.log("$TAG pre-init: already ready")
                 return
             }
-            // Reuse rebuildAndWait (acquireWakeLock + rebuildH5 + poll findForHost)
-            val ok = rebuildAndWait(40_000L)
-            XposedBridge.log("$TAG pre-init: ${if (ok) "OK — WebView in pool" else "failed"}")
-            if (ok) {
-                // Pull token once for NativeHttp cache
-                kotlinx.coroutines.delay(2_000L)
-                pullToken()
+            CtwingWebViewHook.silentOauthInProgress = true
+            try {
+                // Reuse rebuildAndWait (acquireWakeLock + rebuildH5 + poll findForHost)
+                val ok = rebuildAndWait(40_000L)
+                XposedBridge.log("$TAG pre-init: ${if (ok) "OK — WebView in pool" else "failed"}")
+                if (ok) {
+                    // Pull token once for NativeHttp cache
+                    kotlinx.coroutines.delay(2_000L)
+                    pullToken()
+                }
+            } finally {
+                CtwingWebViewHook.silentOauthInProgress = false
             }
         } catch (e: Exception) {
             XposedBridge.log("$TAG pre-init failed: ${e.message}")
