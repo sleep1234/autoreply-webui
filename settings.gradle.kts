@@ -15,5 +15,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "MinimalTextAutoReply"
+rootProject.name = "autoreply-webui"
 include(":app")
+include(":core")
+include(":loader")
