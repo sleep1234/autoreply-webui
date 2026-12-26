@@ -10,7 +10,7 @@ data class WhitelistEntry(val id: String, val name: String, val isGroup: Boolean
  * 白名单存储。
  *
  * 白名单数据最终消费者是微信进程（onFlush 过滤）。UI 也跑在微信进程内
- * （WhitelistLauncher），所以白名单直接存模块自己的 dataDir 文件，同进程读写。
+ * （SettingsActivity），所以白名单直接存模块自己的 dataDir 文件，同进程读写。
  *
  *   - 主存储：{模块dataDir}/files/autoreply_whitelist.json
  *     (如 /data/data/dev.example.autoreply/files/autoreply_whitelist.json)

@@ -5,7 +5,7 @@ import android.util.SparseArray
 import android.widget.BaseAdapter
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
-import dev.example.autoreply.ui.WhitelistLauncher
+import android.content.Intent
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
@@ -196,14 +196,14 @@ object PopupMenuHook {
                 param.result = null
                 val activity = getCurrentActivity() ?: return
                 activity.runOnUiThread {
-                    if (WeDatabaseApi.isReady) {
-                        val conversations = WeDatabaseApi.queryConversations()
-                        WhitelistLauncher.showConversationPicker(activity, conversations)
-                    } else {
-                        XposedBridge.log("$TAG 数据库未就绪")
+                    val intent = Intent().apply {
+                        setClassName(activity, "dev.example.autoreply.ui.SettingsActivity")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
+                    runCatching { activity.startActivity(intent) }
+                        .onFailure { XposedBridge.log("$TAG startActivity 失败: ${it.message}") }
                 }
-                XposedBridge.log("$TAG 点击了白名单菜单")
+                XposedBridge.log("$TAG 点击了白名单菜单 → 打开 SettingsActivity")
             }
         } catch (e: Exception) {
             XposedBridge.log("$TAG interceptClick 失败: ${e.message}")
