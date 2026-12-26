@@ -37,7 +37,7 @@
 ```bash
 cd /root/workspace/autoreply-webui
 git add -A && git commit -m "fix: <desc>" 
-git push   # remote 内嵌 GH token
+git push   # remote 内嵌 GH token；gradle.properties 已移除代理（CI 直连）
 # GitHub Actions → Artifacts → app-debug-apk
 ```
 
@@ -50,10 +50,10 @@ adb shell "su -c 'curl -sL --retry 3 -o /data/local/tmp/app.apk \
   \"https://api.github.com/repos/sleep1234/autoreply-webui/actions/artifacts/$ART_ID/zip\" \
   -H \"Authorization: token <GH_TOKEN>\"'"
 adb shell "su -c 'cd /data/local/tmp && unzip -o app.apk -d apk-out/ >/dev/null && pm install -r apk-out/app-debug.apk'"
-# 杀双开微信所有进程（am force-stop --user 999 不可用）
-adb shell "su -c 'for p in \$(ps -A -o PID,USER|grep u999|grep mm|awk \"{print \\\$1}\");do kill -9 \$p;done'"
-# 等 5s 后启动
-adb shell "am start --user 999 -n com.tencent.mm/.ui.LauncherUI"
+# 杀主空间微信进程（模块挂 user 0）
+adb shell "su -c 'for p in \$(ps -A -o PID,USER|grep u0|grep com.tencent.mm|awk \"{print \\\$1}\");do kill -9 \$p;done'"
+# 等 5s 后启动（user 0！）
+adb shell "am start -n com.tencent.mm/.ui.LauncherUI"
 ```
 
 ### 日志（无文件，全在 logcat）
@@ -72,6 +72,14 @@ root_exec "logcat -d 2>/dev/null | grep -E 'AutoReply|CTWing|TokenKeepAlive|LSPo
 
 ## 二、文件职责一览
 
+### 模块结构（2026-12-26 多模块重构，对标 OKK 分层）
+
+```
+app/     APK 壳（manifest + xposed_init + 资源），依赖 loader，零 Kotlin 源码
+loader/  Xposed 入口 MainHook + Compose 设置 UI（依赖 core）
+core/    业务逻辑：ctwing/ hook/ trigger/ ui 数据层 WhitelistStore（不依赖 loader！）
+```
+
 | 文件 | 行数 | 职责 |
 |------|------|------|
 | `CtwingKeywordRouter.kt` | ~1050 | **命令路由 + 全部格式化 + 非台州检测**：status/renew/query/diagnose/rebind/batchIMEI + formatCardInfo/formatDiagnosis/executeRebind + detectNonTaizhou/isHtmlResponse/extractRegionFromMsg + parseCards/extractQueryError/extractBestResponse/checkApiError |
@@ -80,9 +88,13 @@ root_exec "logcat -d 2>/dev/null | grep -E 'AutoReply|CTWing|TokenKeepAlive|LSPo
 | `WebViewPool.kt` | ~330 | **透明 overlay 池**：TYPE_APPLICATION_OVERLAY + alpha=0 承载 CTWing WebView；create（自建，已证失败）/steal（偷取，实际在用）/onResume/reset |
 | `CtwingJsInjector.kt` | ~730 | **注入 SPA 的 JS payload**：定义 `window.__ctwing = {queryCard,operationCommit,...}` |
 | `NativeHttp.kt` | ~150 | **纯 HTTP GET**：basicInfo/diagnose/queryCard，token 持久化 |
-| `MainHook.kt` | ~260 | **入口**：handleLoadPackage + 消息捕获 + CTWing delay |
+| `MainHook.kt` | ~260 | **入口**（loader）：handleLoadPackage + 消息捕获 + CTWing delay |
 | `TokenKeepAlive.kt` | ~105 | **保活**：30s tick + 30min 刷新 + JS 探针（检测 sandbox 被杀） |
 | `BufferedMessageTrigger.kt` | ~50 | **消息去重**：1.5s debounce + 5s max-wait |
+| `SettingsActivity.kt` | 新 | **设置面板**（loader）：独立 Compose Activity，底部 Tab（白名单/关于），Material3，LAUNCHER 入口 |
+| `WhitelistScreen.kt` | 升级 | **白名单 UI**（loader）：Scaffold + TopAppBar + 搜索栏，Material3 现代化 |
+| `WhitelistLauncher.kt` | loader/ui | **会话选择器**：PopupMenuHook 点「自动回复白名单」后拉起 |
+| `PopupMenuHook.kt` | loader/hook | **+菜单注入**：微信首页「+」菜单加白名单入口 |
 
 ---
 
@@ -464,6 +476,7 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 8 | WebView 运行久了带病活（X5 sandbox 被杀但 Java 壳还在，TokenKeepAlive 误判存活） | 已修复：JS 探针验证 V8 存活 + ensureReady fallback（2026-12-21） |
 | 9 | `1009010004`（5GCMP 未纳管）被误判为"非台州"——卡号输错/未纳管也触发该码，语义≠授权范围不一致 | 已修复（2026-12-21）：detectNonTaizhou 仅按 `1009003000..1009003999` 判定非台州；1009010004 落到下游展示原始错误，并清洗 `接口:prodInstQueryByAuth,返回结果:` 前缀。真机验证：8986111920703322038→"查询失败：未查询到卡实例信息…"；8986112520308954891→"非台州" |
 | 10 | 「微信后台时群里 @ 不操作，切前台才操作」——不是代码问题，是**双开容器（user 999）后台被 HyperOS 冻结/限流**：push 进程收到消息后主进程不响应，消息积压，切前台解冻才批量写库触发 hook | 已解决（2026-12-23）：模块改挂主空间 user 0，主空间微信后台调度正常，后台 1.5s 内实时入库+回复（logcat 证据：message INSERT → debounce fire → CTWing reply 全程 <3s，且前台是 u999 双开、u0 主空间在后台）。**结论：以后模块必须挂主空间，双开后台必冻，勿再回退** |
+| 11 | 多模块重构（2026-12-26）CI 连续失败：core 的 `PopupMenuHook` 引用了 loader 的 `WhitelistLauncher`，违反「core 不依赖 loader」分层 | 已修复（commit 09e1b94）：PopupMenuHook → loader/hook，WhitelistLauncher → loader/ui。**教训：跨模块引用 UI/启动类（Activity、Launcher）必须先归到 loader，core 只放纯业务逻辑** |
 
 ---
 
@@ -479,4 +492,4 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 ---
 
-> 最后更新: 2026-12-23（模块改挂主空间 user 0，双开后台冻结问题定位并解决，新增已知问题 #10）
+> 最后更新: 2026-12-26（多模块重构 app/loader/core + 现代化设置面板 SettingsActivity + 修跨模块引用 CI 失败）
