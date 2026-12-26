@@ -44,13 +44,14 @@ class SettingsActivity : ComponentActivity() {
 fun SettingsScreen() {
     var selectedTab by remember { mutableStateOf(0) }
     val tabs = listOf("白名单", "关于")
+    val context = LocalContext.current
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("台州电信物联网服务工具", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = { (LocalContext.current as? Activity)?.finish() }) {
+                    IconButton(onClick = { (context as? Activity)?.finish() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 },
@@ -78,8 +79,9 @@ fun SettingsScreen() {
 
 @Composable
 private fun WhitelistTab(padding: PaddingValues) {
-    val entries by remember { mutableStateOf(WhitelistStore.list()) }
+    var entries by remember { mutableStateOf(WhitelistStore.list()) }
     var query by remember { mutableStateOf("") }
+    val context = LocalContext.current
 
     val filtered = remember(entries, query) {
         if (query.isBlank()) entries
@@ -151,7 +153,7 @@ private fun WhitelistTab(padding: PaddingValues) {
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text("清空白名单") }
                 Button(
-                    onClick = { (LocalContext.current as? Activity)?.finish() },
+                    onClick = { (context as? Activity)?.finish() },
                     modifier = Modifier.weight(1f),
                 ) { Text("完成") }
             }
