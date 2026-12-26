@@ -197,7 +197,7 @@ object PopupMenuHook {
                 val activity = getCurrentActivity() ?: return
                 activity.runOnUiThread {
                     val intent = Intent().apply {
-                        setClassName(activity, "dev.example.autoreply.ui.SettingsActivity")
+                        setClassName("dev.example.autoreply", "dev.example.autoreply.ui.SettingsActivity")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
                     runCatching { activity.startActivity(intent) }
