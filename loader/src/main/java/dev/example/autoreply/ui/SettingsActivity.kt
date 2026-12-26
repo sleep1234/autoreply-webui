@@ -83,12 +83,20 @@ private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit) {
     var pickerMode by remember { mutableStateOf(false) }
 
     if (pickerMode) {
+        // 子页面：BACK 由面板自己消费（回到白名单主页），不关闭整个面板
+        LaunchedEffect(pickerMode) {
+            WhitelistLauncher.setBackHandler { onBack(); true }
+        }
         ConversationPicker(onConfirm = { added ->
             WhitelistStore.setList(entries + added)
             entries = WhitelistStore.list()
             pickerMode = false
         }, onBack = { pickerMode = false })
     } else {
+        LaunchedEffect(pickerMode) {
+            // 根页面：BACK 交给外层关闭整个面板
+            WhitelistLauncher.setBackHandler(null)
+        }
         Column(Modifier.padding(padding).fillMaxSize()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),

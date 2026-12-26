@@ -50,6 +50,19 @@ object WhitelistLauncher {
     @Volatile private var pickerView: ComposeView? = null
     @Volatile private var pickerOwner: XposedLifecycleOwner? = null
 
+    /**
+     * 面板内部 BACK 处理器（由 Compose 层注册）：
+     * 返回 true = 面板自己消费了返回（如从「添加会话」子页面回到白名单主页），
+     * 返回 false / 未注册 = 外层应关闭整个面板。
+     */
+    @Volatile private var backHandler: (() -> Boolean)? = null
+
+    fun setBackHandler(handler: (() -> Boolean)?) {
+        backHandler = handler
+    }
+
+    fun handleBack(): Boolean = backHandler?.invoke() ?: false
+
     /** 已挂过返回键/onDestroy hook 的 Activity 类，避免重复 hook */
     private val hookedClasses = Collections.newSetFromMap(ConcurrentHashMap<Class<*>, Boolean>())
 
@@ -129,7 +142,9 @@ object WhitelistLauncher {
                     val event = param.args[0] as? KeyEvent ?: return
                     if (event.keyCode == KeyEvent.KEYCODE_BACK &&
                         event.action == KeyEvent.ACTION_DOWN) {
-                        dismissPicker()
+                        // 面板内部层级（如「添加会话」子页面）自己消费返回回上一级；
+                        // 根页面时 handleBack()=false → 关闭整个面板
+                        if (!handleBack()) dismissPicker()
                         param.result = true   // 消费掉，微信不收到这次返回
                     }
                 }
