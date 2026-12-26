@@ -30,6 +30,9 @@ dependencies {
     // Xposed (compileOnly)
     compileOnly("de.robv.android.xposed:api:82")
 
+    // DexKit: runtime discovery of WeChat's obfuscated methods
+    implementation("org.luckypray:dexkit:2.2.0")
+
     // Core module (business logic)
     implementation(project(":core"))
 
