@@ -5,7 +5,7 @@ import android.util.SparseArray
 import android.widget.BaseAdapter
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
-import android.content.Intent
+import dev.example.autoreply.ui.WhitelistLauncher
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
@@ -196,14 +196,9 @@ object PopupMenuHook {
                 param.result = null
                 val activity = getCurrentActivity() ?: return
                 activity.runOnUiThread {
-                    val intent = Intent().apply {
-                        setClassName("dev.example.autoreply", "dev.example.autoreply.ui.SettingsActivity")
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    runCatching { activity.startActivity(intent) }
-                        .onFailure { XposedBridge.log("$TAG startActivity 失败: ${it.message}") }
+                    WhitelistLauncher.showSettingsPicker(activity)
                 }
-                XposedBridge.log("$TAG 点击了白名单菜单 → 打开 SettingsActivity")
+                XposedBridge.log("$TAG 点击了白名单菜单 → 微信内 overlay 设置面板")
             }
         } catch (e: Exception) {
             XposedBridge.log("$TAG interceptClick 失败: ${e.message}")

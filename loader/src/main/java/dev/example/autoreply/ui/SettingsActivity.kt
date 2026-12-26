@@ -1,7 +1,5 @@
 package dev.example.autoreply.ui
 
-import android.app.Activity
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -15,7 +13,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,17 +38,16 @@ class SettingsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(onClose: () -> Unit = {}) {
     var selectedTab by remember { mutableStateOf(0) }
     val tabs = listOf("白名单", "关于")
-    val context = LocalContext.current
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("台州电信物联网服务工具", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    IconButton(onClick = { (context as? Activity)?.finish() }) {
+                    IconButton(onClick = { onClose() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
                     }
                 },
@@ -71,17 +67,16 @@ fun SettingsScreen() {
         },
     ) { padding ->
         when (selectedTab) {
-            0 -> WhitelistTab(padding)
+            0 -> WhitelistTab(padding, onClose)
             1 -> AboutTab(padding)
         }
     }
 }
 
 @Composable
-private fun WhitelistTab(padding: PaddingValues) {
+private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit = {}) {
     var entries by remember { mutableStateOf(WhitelistStore.list()) }
     var query by remember { mutableStateOf("") }
-    val context = LocalContext.current
 
     val filtered = remember(entries, query) {
         if (query.isBlank()) entries
@@ -153,7 +148,7 @@ private fun WhitelistTab(padding: PaddingValues) {
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) { Text("清空白名单") }
                 Button(
-                    onClick = { (context as? Activity)?.finish() },
+                    onClick = onClose,
                     modifier = Modifier.weight(1f),
                 ) { Text("完成") }
             }
