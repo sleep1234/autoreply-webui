@@ -85,7 +85,7 @@ private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit) {
     if (pickerMode) {
         // 子页面：BACK 由面板自己消费（回到白名单主页），不关闭整个面板
         LaunchedEffect(pickerMode) {
-            WhitelistLauncher.setBackHandler { onBack(); true }
+            WhitelistLauncher.setBackHandler { pickerMode = false; true }
         }
         ConversationPicker(onConfirm = { added ->
             WhitelistStore.setList(entries + added)
