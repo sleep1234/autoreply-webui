@@ -477,7 +477,8 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 11 | 多模块重构（2026-12-26）CI 连续失败：core 的 `PopupMenuHook` 引用了 loader 的 `WhitelistLauncher`，违反「core 不依赖 loader」分层 | 已修复（commit 09e1b94）：PopupMenuHook → loader/hook，WhitelistLauncher → loader/ui。**教训：跨模块引用 UI/启动类（Activity、Launcher）必须先归到 loader，core 只放纯业务逻辑** |
 | 12 | 「自动回复白名单」菜单入口的三种方案先后走错：①跳独立 Activity → 双开进程里 `Activity class {com.tencent.mm/dev.example...} does not exist`（类名被解析到微信包内）；②补全包名后跳 Activity → 用户指出「跳到模块应用里去了」，要**微信内直接弹出**；③TYPE_APPLICATION_OVERLAY 系统浮窗 → 返回键不关面板、微信却收到返回；退出到桌面手势后面板还浮在上层，用户判定「像浮窗不像微信内打开」 | 已修复（commit be7d427）：注入微信 Activity 的 `android.R.id.content` 视图层级 + hook dispatchKeyEvent/onBackPressed 消费返回 + onDestroy 随微信销毁。**教训：微信内 UI 一律注入微信视图层级，不要 startActivity、不要系统浮窗** |
 | 13 | 现代化白名单页把旧「添加会话」功能弄丢了（只显示已选白名单，无法从微信 DB 勾选添加） | 已修复（commit f07bd6c）：白名单页加「添加会话」按钮 → `ConversationPicker` 勾选模式，`WhitelistLauncher.queryConversationsBlocking()` 后台查 `WeDatabaseApi.queryConversations()`，勾选后合并进 WhitelistStore。**教训：重构 UI 时先盘点旧页面的全部功能再动手** |
-| 14 | 注入微信视图层级后 BACK 键无脑关整个面板——用户在「添加会话」子页面按返回应回到白名单主页，实际直接全关了 | 已修复（commit f71c0fd）：`WhitelistLauncher.backHandler` 由 Compose 层注册——子页面注册 `{ onBack(); true }` 消费返回回上级，根页面注册 null → 外层 dismissPicker 关面板。**教训：hook Activity dispatchKeyEvent 消费返回时，必须让面板内部决定层级语义，外层只兜底关闭** |
+| 14 | 注入微信视图层级后 BACK 键无脑关整个面板——用户在「添加会话」子页面按返回应回到白名单主页，实际直接全关了 | 已修复（commit f71c0fd）：`WhitelistLauncher.backHandler` 由 Compose 层注册——子页面注册 `{ pickerMode=false; true }` 消费返回回上级，根页面注册 null → 外层 dismissPicker 关面板。**教训：hook Activity dispatchKeyEvent 消费返回时，必须让面板内部决定层级语义，外层只兜底关闭** |
+| 15 | 「添加会话」页勾选后没有保存按钮——嵌套 Scaffold（外层 SettingsScreen + 内层 ConversationPicker）的 topBar/bottomBar 在注入面板里不渲染，只剩列表内容 | 已修复（commit 3b885b5）：ConversationPicker 去掉内层 Scaffold，改纯 Column（顶栏 Row + 搜索框 + LazyColumn weight(1f) + 底部按钮行），顶栏和「全选/清空选择/保存添加」按钮行恢复渲染。**教训：注入微信的 Compose 面板里避免嵌套 Scaffold，内层 Scaffold 的 chrome 可能不渲染；需要固定顶栏/底栏就用 Column 布局** |
 
 ---
 
