@@ -206,7 +206,7 @@ CTWing H5 的 X5 WebView 被 `steal()` 移到透明 overlay（alpha=0, FLAG_NOT_
 ## 五、文件结构
 
 ```
-app/src/main/java/dev/example/autoreply/
+module/src/main/java/dev/example/autoreply/
 ├── hook/
 │   ├── MainHook.kt              — Xposed entry, process routing
 │   ├── WeChatHook.kt            — WCDB hook, sendText, selfWxId

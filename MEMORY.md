@@ -75,7 +75,7 @@ root_exec "logcat -d 2>/dev/null | grep -E 'AutoReply|CTWing|TokenKeepAlive|LSPo
 
 ```
 app/     APK 壳（manifest + xposed_init + 资源），依赖 loader，零 Kotlin 源码
-loader/  Xposed 入口 MainHook + Compose 设置 UI（依赖 core）
+panel/  Xposed 入口 MainHook + Compose 设置 UI（依赖 core）
 core/    业务逻辑：ctwing/ hook/ trigger/ ui 数据层 WhitelistStore（不依赖 loader！）
 ```
 
@@ -91,8 +91,8 @@ core/    业务逻辑：ctwing/ hook/ trigger/ ui 数据层 WhitelistStore（不
 | `TokenKeepAlive.kt` | ~105 | **保活**：30s tick + 30min 刷新 + JS 探针（检测 sandbox 被杀） |
 | `BufferedMessageTrigger.kt` | ~50 | **消息去重**：1.5s debounce + 5s max-wait |
 | `SettingsActivity.kt` | 新 | **设置面板**（loader）：独立 Compose Activity（桌面图标入口）+ 微信内底部面板 overlay 共用 `SettingsScreen`；白名单页含「添加会话」勾选模式 |
-| `WhitelistLauncher.kt` | loader/ui | **设置面板浮层**：`showSettingsPicker` 以底部面板 overlay 渲染 SettingsScreen（微信内弹出，不离开微信）|
-| `PopupMenuHook.kt` | loader/hook | **+菜单注入**：微信首页「+」菜单加白名单入口 |
+| `WhitelistLauncher.kt` | panel/ui | **设置面板入口 facade**：`showSettingsPicker` 注入微信视图层级渲染 SettingsScreen（微信内弹出，不离开微信）|
+| `PopupMenuHook.kt` | panel/hook | **+菜单注入**：微信首页「+」菜单加白名单入口 |
 
 ---
 
@@ -478,7 +478,7 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 12 | 「自动回复白名单」菜单入口的三种方案先后走错：①跳独立 Activity → 双开进程里 `Activity class {com.tencent.mm/dev.example...} does not exist`（类名被解析到微信包内）；②补全包名后跳 Activity → 用户指出「跳到模块应用里去了」，要**微信内直接弹出**；③TYPE_APPLICATION_OVERLAY 系统浮窗 → 返回键不关面板、微信却收到返回；退出到桌面手势后面板还浮在上层，用户判定「像浮窗不像微信内打开」 | 已修复（commit be7d427）：注入微信 Activity 的 `android.R.id.content` 视图层级 + hook dispatchKeyEvent/onBackPressed 消费返回 + onDestroy 随微信销毁。**教训：微信内 UI 一律注入微信视图层级，不要 startActivity、不要系统浮窗** |
 | 13 | 现代化白名单页把旧「添加会话」功能弄丢了（只显示已选白名单，无法从微信 DB 勾选添加） | 已修复（commit f07bd6c）：白名单页加「添加会话」按钮 → `ConversationPicker` 勾选模式，`WhitelistLauncher.queryConversationsBlocking()` 后台查 `WeDatabaseApi.queryConversations()`，勾选后合并进 WhitelistStore。**教训：重构 UI 时先盘点旧页面的全部功能再动手** |
 | 14 | 注入微信视图层级后 BACK 键无脑关整个面板——用户在「添加会话」子页面按返回应回到白名单主页，实际直接全关了 | 已修复（commit f71c0fd）：`WhitelistLauncher.backHandler` 由 Compose 层注册——子页面注册 `{ pickerMode=false; true }` 消费返回回上级，根页面注册 null → 外层 dismissPicker 关面板。**教训：hook Activity dispatchKeyEvent 消费返回时，必须让面板内部决定层级语义，外层只兜底关闭** |
-| 15 | 「添加会话」页勾选后没有保存按钮——嵌套 Scaffold（外层 SettingsScreen + 内层 ConversationPicker）的 topBar/bottomBar 在注入面板里不渲染，只剩列表内容 | 已修复（commit 3b885b5）：ConversationPicker 去掉内层 Scaffold，改纯 Column（顶栏 Row + 搜索框 + LazyColumn weight(1f) + 底部按钮行），顶栏和「全选/清空选择/保存添加」按钮行恢复渲染。**教训：注入微信的 Compose 面板里避免嵌套 Scaffold，内层 Scaffold 的 chrome 可能不渲染；需要固定顶栏/底栏就用 Column 布局** |
+| 15 | 「添加会话」页勾选后没有保存按钮——嵌套 Scaffold（外层 SettingsScreen + 内层 ConversationPicker）的 topBar/bottomBar 在注入面板里不渲染，只剩列表内容 | 已修复（commit 327ef2f）：picker 模式由 SettingsScreen **顶层直接渲染**（if pickerMode { ConversationPicker(); return }），不再套外层 Scaffold；ConversationPicker 纯 Column 布局（顶栏 Row + 搜索框 + LazyColumn weight(1f) + 底部按钮行）。**教训：注入微信的 Compose 面板里避免任何嵌套 Scaffold，内层 Scaffold 的 chrome 可能不渲染；需要切换子页面就在顶层 if 分支直接渲染** |
 
 ---
 

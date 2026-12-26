@@ -44,7 +44,7 @@ CTWing 前端所有 API 请求体/参数由 **sbu1**（瑞数动态加密）保�
 2. 补全 `platform`/`tenant-id`/`ctl-dync-ct-bond`/`sec-ch-ua` 等浏览器头
 3. 解密响应体
 
-详见 [FIX_REBIND_403.md](FIX_REBIND_403.md)。
+详见 [FIX_REBIND_403.md](docs/FIX_REBIND_403.md)。
 
 ### 静默续期（不抢前台）
 
@@ -56,37 +56,31 @@ CTWing 前端所有 API 请求体/参数由 **sbu1**（瑞数动态加密）保�
 ## 文件结构
 
 ```
-app/src/main/java/dev/example/autoreply/
+module/   APK 壳（xposed_init 入口 + manifest/res）      → 依赖 :panel
+panel/   面板层（Xposed 入口 + 微信内注入 UI）           → 依赖 :core
 ├── hook/
-│   ├── MainHook.kt              — Xposed entry, process routing, filter chain
-│   ├── WeChatHook.kt            — WCDB hook, sendText, selfWxId
-│   ├── IWeChatHook.kt           — IncomingMessage data class, interface
-│   ├── PopupMenuHook.kt         — "+" 菜单注入（仅白名单入口）
-│   ├── WeDatabaseApi.kt         — rconversation rawQuery
-│   ├── AtParser.kt              — lvbuffer → msgSource → atuserlist
-│   ├── AtMentionHook.kt         — 真实 @ 通知：atuserlist 注入
-│   ├── WhitelistLauncher.kt     — ComposeView contact picker
-│   └── TinkerGuard.kt           — 热更新三层防护
-├── ctwing/
-│   ├── CtwingKeywordRouter.kt   — 关键词路由 + 结果格式化
-│   ├── CtwingFacade.kt          — pullToken/pollDshResult/ensureReady/callServiceAndWait
-│   ├── NativeHttp.kt            — GET 请求兜底（query/diagnose/basicInfo）
-│   ├── CtwingWebViewHook.kt     — WebView hijack + evaluateJs + 静默 moveTaskToBack
-│   ├── CtwingJsInjector.kt      — window.__ctwing.* JS 注入 + Vue 组件树遍历
-│   ├── CtwingJsBridge.kt        — addJavascriptInterface bridge
-│   ├── CtwingNetworkHook.kt     — okhttp/Cronet network hook
-│   ├── CtwingBundleCapture.kt   — SPA bundle capture
-│   ├── TokenKeepAlive.kt        — 30s tick + 30min refresh
-│   └── WebViewPool.kt           — WebView steal + transparent overlay
-├── ui/
-│   ├── WhitelistScreen.kt       — Compose contact picker UI
-│   └── WhitelistStore.kt        — JSON file storage
-└── trigger/
-    ├── MessageTrigger.kt        — Regex filter + cooldown
-    └── BufferedMessageTrigger.kt — Debounce aggregation
+│   ├── MainHook.kt            — Xposed entry, process routing
+│   └── PopupMenuHook.kt       — "+" 菜单注入「自动回复白名单」入口
+├── panel/
+│   ├── PanelInjector.kt       — ComposeView 注入微信视图层级 + Activity 生命周期 hook
+│   └── BackRouter.kt          — 面板内部 BACK 层级（子页面消费/根页面关闭）
+├── db/
+│   └── WeChatDb.kt            — 会话查询（「添加会话」页数据源）
+└── ui/
+    ├── WhitelistLauncher.kt   — 入口 facade（保持调用方 API 稳定）
+    ├── SettingsScreen.kt     — 顶层路由：白名单页 / picker 模式切换
+    ├── WhitelistTab.kt        — 白名单列表（移除/清空）+ 添加会话入口
+    ├── ConversationPicker.kt  — 会话勾选页（纯 Column，无嵌套 Scaffold）
+    └── AboutTab.kt            — 关于页
+core/    业务核心
+├── ctwing/                   — sbu1 加密层：Facade/JS 注入/关键词路由/保活等 10 文件
+├── hook/                     — WCDB hook、@ 解析、TinkerGuard 等 6 文件
+├── trigger/                  — 消息触发 + debounce 聚合
+└── ui/WhitelistStore.kt      — 白名单 JSON 持久化（core/panel 共用）
+docs/    FIX_REBIND_403.md / CTWING_ENCRYPTION.md / SELF_CREATE_WEBVIEW_RESEARCH.md
 ```
 
-> 已删除：`web/`（WebAdminServer）、`tunnel/`（内网穿透）、`CtwingCrypto.kt`、
+> 已删除：`webui/`（Web 控制台）、`web/`（WebAdminServer）、`tunnel/`（内网穿透）、`CtwingCrypto.kt`
 > `CtwingIpcBridge.kt`、`StatusScreen/TunnelScreen/StatusLauncher/TunnelLauncher`。
 
 ## 微信 8.0.76 混淆映射

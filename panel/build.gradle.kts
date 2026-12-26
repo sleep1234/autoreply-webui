@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.example.autoreply.loader"
+    namespace = "dev.example.autoreply.panel"
     compileSdk = 35
 
     defaultConfig {

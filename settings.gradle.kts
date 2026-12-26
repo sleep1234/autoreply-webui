@@ -15,7 +15,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "autoreply-webui"
-include(":app")
+rootProject.name = "autoreply"
+include(":module")
 include(":core")
-include(":loader")
+include(":panel")

@@ -1,4 +1,4 @@
-package dev.example.autoreply.ui
+package dev.example.autoreply.panel
 
 import android.app.Activity
 import android.view.Gravity
@@ -31,37 +31,24 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
-import dev.example.autoreply.hook.WeDatabaseApi
+import dev.example.autoreply.ui.SettingsScreen
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 设置面板：由 PopupMenuHook 点击「自动回复白名单」菜单项后触发。
+ * 面板注入器：把 ComposeView addView 到微信 Activity 的 content 容器（底部 85% 面板）。
  *
- * ★ 注入微信自己的视图层级（activity 的 content 容器），不是系统浮窗：
+ * ★ 注入微信自己的视图层级，不是系统浮窗：
  *   - 返回键：面板显示时消费 BACK，先关面板回到上一层；关闭后正常透传微信
  *   - 退出到桌面手势：面板是微信 DecorView 的子视图，随微信 Activity 一起销毁，
  *     整个微信退到桌面（和参考仓库行为一致）
  */
-object WhitelistLauncher {
+object PanelInjector {
 
     private const val TAG = "[Whitelist]"
 
     @Volatile private var pickerView: ComposeView? = null
     @Volatile private var pickerOwner: XposedLifecycleOwner? = null
-
-    /**
-     * 面板内部 BACK 处理器（由 Compose 层注册）：
-     * 返回 true = 面板自己消费了返回（如从「添加会话」子页面回到白名单主页），
-     * 返回 false / 未注册 = 外层应关闭整个面板。
-     */
-    @Volatile private var backHandler: (() -> Boolean)? = null
-
-    fun setBackHandler(handler: (() -> Boolean)?) {
-        backHandler = handler
-    }
-
-    fun handleBack(): Boolean = backHandler?.invoke() ?: false
 
     /** 已挂过返回键/onDestroy hook 的 Activity 类，避免重复 hook */
     private val hookedClasses = Collections.newSetFromMap(ConcurrentHashMap<Class<*>, Boolean>())
@@ -144,7 +131,7 @@ object WhitelistLauncher {
                         event.action == KeyEvent.ACTION_DOWN) {
                         // 面板内部层级（如「添加会话」子页面）自己消费返回回上一级；
                         // 根页面时 handleBack()=false → 关闭整个面板
-                        if (!handleBack()) dismissPicker()
+                        if (!BackRouter.handleBack()) dismissPicker()
                         param.result = true   // 消费掉，微信不收到这次返回
                     }
                 }
@@ -186,18 +173,14 @@ object WhitelistLauncher {
         pickerView = null
         pickerOwner?.onDestroy()
         pickerOwner = null
-        backHandler = null
+        BackRouter.clear()
         XposedBridge.log("$TAG 设置面板已关闭")
-    }
-
-    /**
-     * 查询微信会话列表（主线程安全调用）。
-     */
-    fun queryConversationsBlocking(): List<WhitelistEntry> {
-        return if (WeDatabaseApi.isReady) WeDatabaseApi.queryConversations() else emptyList()
     }
 }
 
+/**
+ * ComposeView 在 Xposed 注入场景下需要的最小 LifecycleOwner 实现。
+ */
 class XposedLifecycleOwner private constructor() :
     LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 

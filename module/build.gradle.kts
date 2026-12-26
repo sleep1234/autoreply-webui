@@ -44,6 +44,6 @@ android {
 }
 
 dependencies {
-    // Loader module (Xposed entry + settings UI)
-    implementation(project(":loader"))
+    // Panel module (Xposed entry + settings UI)
+    implementation(project(":panel"))
 }
