@@ -178,8 +178,9 @@ private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit) {
 
 /**
  * 会话勾选模式：查微信 DB 列出全部会话，勾选后合并进白名单。
+ * ★ 不用嵌套 Scaffold（实测嵌套 Scaffold 的 topBar/bottomBar 在注入面板里不渲染），
+ *   纯 Column 布局保证顶栏和底部按钮行一定可见。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConversationPicker(onConfirm: (List<WhitelistEntry>) -> Unit, onBack: () -> Unit) {
     var conversations by remember { mutableStateOf<List<WhitelistEntry>>(emptyList()) }
@@ -202,116 +203,114 @@ private fun ConversationPicker(onConfirm: (List<WhitelistEntry>) -> Unit, onBack
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("添加会话到白名单", fontWeight = FontWeight.Bold)
-                        Text(
-                            "已选 ${selected.size} 个 · 白名单中 ${whitelistedIds.size} 个",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { selected = filtered.map { it.id }.toSet() },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("全选") }
-                    OutlinedButton(
-                        onClick = { selected = emptySet() },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("清空选择") }
-                    Button(
-                        onClick = {
-                            val toAdd = conversations.filter { it.id in selected && it.id !in whitelistedIds }
-                            onConfirm(toAdd)
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text("保存添加") }
-                }
+    Column(Modifier.fillMaxSize()) {
+        // 顶栏（自带返回，回到白名单主页）
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
             }
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("搜索会话名或 wxid") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                leadingIcon = { Icon(Icons.Default.Search, null) },
-            )
+            Column(Modifier.weight(1f)) {
+                Text("添加会话到白名单", fontWeight = FontWeight.Bold)
+                Text(
+                    "已选 ${selected.size} 个 · 白名单中 ${whitelistedIds.size} 个",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        HorizontalDivider()
 
-            if (loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("没有找到会话", color = MaterialTheme.colorScheme.outline)
-                }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
-                    items(filtered, key = { it.id }) { conv ->
-                        val checked = conv.id in selected
-                        val already = conv.id in whitelistedIds
-                        Surface(
-                            onClick = {
-                                selected = if (checked) selected - conv.id else selected + conv.id
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = if (checked) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface,
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("搜索会话名或 wxid") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+        )
+
+        if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("没有找到会话", color = MaterialTheme.colorScheme.outline)
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 16.dp),
+            ) {
+                items(filtered, key = { it.id }) { conv ->
+                    val checked = conv.id in selected
+                    val already = conv.id in whitelistedIds
+                    Surface(
+                        onClick = {
+                            selected = if (checked) selected - conv.id else selected + conv.id
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = if (checked) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = if (conv.isGroup) Icons.Default.Group else Icons.Default.Person,
-                                    contentDescription = null,
-                                    tint = if (conv.isGroup) MaterialTheme.colorScheme.tertiary
-                                           else MaterialTheme.colorScheme.primary,
+                            Icon(
+                                imageVector = if (conv.isGroup) Icons.Default.Group else Icons.Default.Person,
+                                contentDescription = null,
+                                tint = if (conv.isGroup) MaterialTheme.colorScheme.tertiary
+                                       else MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(conv.name, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                                Text(
+                                    (if (conv.isGroup) "群聊 · " else "私聊 · ") + conv.id,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(conv.name, fontWeight = FontWeight.Medium, fontSize = 15.sp)
-                                    Text(
-                                        (if (conv.isGroup) "群聊 · " else "私聊 · ") + conv.id,
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                if (already) {
-                                    Text(
-                                        "已在白名单",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                                Checkbox(checked = checked, onCheckedChange = null)
                             }
+                            if (already) {
+                                Text(
+                                    "已在白名单",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Checkbox(checked = checked, onCheckedChange = null)
                         }
                     }
+                    HorizontalDivider()
                 }
+            }
+        }
+
+        // 底部按钮行（保存 → 合并进白名单）
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { selected = filtered.map { it.id }.toSet() },
+                    modifier = Modifier.weight(1f),
+                ) { Text("全选") }
+                OutlinedButton(
+                    onClick = { selected = emptySet() },
+                    modifier = Modifier.weight(1f),
+                ) { Text("清空选择") }
+                Button(
+                    onClick = {
+                        val toAdd = conversations.filter { it.id in selected && it.id !in whitelistedIds }
+                        onConfirm(toAdd)
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text("保存添加") }
             }
         }
     }
