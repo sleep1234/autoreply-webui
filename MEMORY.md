@@ -496,4 +496,6 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 **★ 设置面板浮层（2026-12-26 最终方案，commit be7d427）**：`WhitelistLauncher.showSettingsPicker` 把 ComposeView `addView` 到微信 Activity 的 `android.R.id.content`（**注入微信自己的视图层级**），**不是** TYPE_APPLICATION_OVERLAY 系统浮窗。行为差异（用户实测对比参考仓库）：①返回键：Xposed hook 宿主 Activity 的 `dispatchKeyEvent`/`onBackPressed`，面板显示时消费 BACK 先关面板，关闭后正常透传微信；②退出到桌面手势：面板是 DecorView 子视图，随 Activity onDestroy 一起销毁，整个微信退到桌面。**教训：微信内 UI 必须注入微信视图层级，系统浮窗在返回键/手势语义上和微信完全脱节，用户一眼能看出是浮窗**
 
-> 最后更新: 2026-12-26（设置面板改注入微信视图层级 + 现代化白名单页 + 添加会话功能）
+| 16 | 仓库名 `autoreply-webui` 误导（webui 早已废弃）；模块名 `app`/`loader` 不达意；WhititelistLauncher 400+ 行混杂注入/BACK/DB 三职责；FIX_*.md 散在根目录 | 已重构（commit 28e9ba4→e47580e）：GitHub 仓库与本地目录改名 `autoreply`（旧链接自动重定向）；模块 `app→module`（APK 壳）、`loader→panel`（面板层）；loader 拆为 `panel/PanelInjector.kt`（注入+生命周期 hook）、`panel/BackRouter.kt`（BACK 层级）、`db/WeChatDb.kt`（会话查询）、`ui/SettingsScreen+WhitelistTab+ConversationPicker+AboutTab` 四文件；`WhitelistLauncher` 瘦身为 facade 保持调用方 API 不变；文档收进 `docs/`。**教训：①gradle 模块改名后 APK 文件名同步变（app-debug.apk→module-debug.apk），CI artifact 路径和 install 脚本都要同步；②settings.gradle.kts 的 rootProject.name 也要一起改；③core 的 WhitelistStore 被 core/panel 共用，不能挪进 panel（依赖反转）** |
+
+> 最后更新: 2026-12-26（picker 顶层渲染修复 + 仓库更名 autoreply + 三模块重组，实测通过）
