@@ -20,7 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 现代化设置面板 —— 独立 Activity（桌面图标入口）+ 微信内底部面板 overlay 共用此 Screen。
+ * 现代化设置面板 —— 独立 Activity（桌面图标入口）+ 微信内注入面板共用此 Screen。
  * 展示白名单 + 模块信息，支持深色模式。
  */
 class SettingsActivity : ComponentActivity() {
@@ -41,7 +41,30 @@ class SettingsActivity : ComponentActivity() {
 @Composable
 fun SettingsScreen(onClose: () -> Unit = {}) {
     var selectedTab by remember { mutableStateOf(0) }
+    var pickerMode by remember { mutableStateOf(false) }
     val tabs = listOf("白名单", "关于")
+
+    // ★ picker 模式：整个面板只渲染 ConversationPicker（不套外层 Scaffold）。
+    //   实测嵌套 Scaffold 时内层 topBar/bottomBar 在注入面板里不渲染，
+    //   由顶层直接切换可保证顶栏返回按钮和底部按钮行一定可见。
+    if (pickerMode) {
+        LaunchedEffect(pickerMode) {
+            WhitelistLauncher.setBackHandler { pickerMode = false; true }
+        }
+        ConversationPicker(
+            onConfirm = { added ->
+                WhitelistStore.setList(WhitelistStore.list() + added)
+                pickerMode = false
+            },
+            onBack = { pickerMode = false },
+        )
+        return
+    }
+
+    LaunchedEffect(Unit) {
+        // 根页面：BACK 交给外层关闭整个面板
+        WhitelistLauncher.setBackHandler(null)
+    }
 
     Scaffold(
         topBar = {
@@ -68,109 +91,92 @@ fun SettingsScreen(onClose: () -> Unit = {}) {
         },
     ) { padding ->
         when (selectedTab) {
-            0 -> WhitelistTab(padding, onClose)
+            0 -> WhitelistTab(padding, onClose, onOpenPicker = { pickerMode = true })
             1 -> AboutTab(padding)
         }
     }
 }
 
 /**
- * 白名单页：当前白名单列表（可移除）+ 「添加会话」勾选模式。
+ * 白名单页：当前白名单列表（可移除）+ 「添加会话」按钮。
  */
 @Composable
-private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit) {
+private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit, onOpenPicker: () -> Unit) {
     var entries by remember { mutableStateOf(WhitelistStore.list()) }
-    var pickerMode by remember { mutableStateOf(false) }
 
-    if (pickerMode) {
-        // 子页面：BACK 由面板自己消费（回到白名单主页），不关闭整个面板
-        LaunchedEffect(pickerMode) {
-            WhitelistLauncher.setBackHandler { pickerMode = false; true }
+    Column(Modifier.padding(padding).fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "白名单会话 ${entries.size} 个",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onOpenPicker) {
+                Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(4.dp))
+                Text("添加会话", color = MaterialTheme.colorScheme.primary)
+            }
         }
-        ConversationPicker(onConfirm = { added ->
-            WhitelistStore.setList(entries + added)
-            entries = WhitelistStore.list()
-            pickerMode = false
-        }, onBack = { pickerMode = false })
-    } else {
-        LaunchedEffect(pickerMode) {
-            // 根页面：BACK 交给外层关闭整个面板
-            WhitelistLauncher.setBackHandler(null)
-        }
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+
+        if (entries.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "白名单会话 ${entries.size} 个",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
+                    "白名单为空，将自动回复所有会话",
+                    color = MaterialTheme.colorScheme.outline,
                 )
-                TextButton(onClick = { pickerMode = true }) {
-                    Icon(Icons.Default.Add, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(4.dp))
-                    Text("添加会话", color = MaterialTheme.colorScheme.primary)
-                }
             }
-
-            if (entries.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "白名单为空，将自动回复所有会话",
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
-            } else {
-                LazyColumn(Modifier.fillMaxSize()) {
-                    items(entries, key = { it.id }) { entry ->
-                        ListItem(
-                            headlineContent = { Text(entry.name, fontWeight = FontWeight.Medium) },
-                            supportingContent = {
-                                Text(
-                                    (if (entry.isGroup) "群聊 · " else "私聊 · ") + entry.id,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            },
-                            leadingContent = {
-                                Icon(
-                                    if (entry.isGroup) Icons.Default.Group else Icons.Default.Person,
-                                    null,
-                                    tint = if (entry.isGroup) MaterialTheme.colorScheme.tertiary
-                                           else MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            trailingContent = {
-                                IconButton(onClick = {
-                                    WhitelistStore.remove(entry.id)
-                                    entries = WhitelistStore.list()
-                                }) {
-                                    Icon(Icons.Default.Delete, "移除", tint = MaterialTheme.colorScheme.error)
-                                }
-                            },
-                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
-                        )
-                        HorizontalDivider()
-                    }
-                }
-            }
-
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            WhitelistStore.setList(emptyList())
-                            entries = emptyList()
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(entries, key = { it.id }) { entry ->
+                    ListItem(
+                        headlineContent = { Text(entry.name, fontWeight = FontWeight.Medium) },
+                        supportingContent = {
+                            Text(
+                                (if (entry.isGroup) "群聊 · " else "私聊 · ") + entry.id,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
                         },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    ) { Text("清空白名单") }
-                    Button(onClick = onClose, modifier = Modifier.weight(1f)) { Text("完成") }
+                        leadingContent = {
+                            Icon(
+                                if (entry.isGroup) Icons.Default.Group else Icons.Default.Person,
+                                null,
+                                tint = if (entry.isGroup) MaterialTheme.colorScheme.tertiary
+                                       else MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        trailingContent = {
+                            IconButton(onClick = {
+                                WhitelistStore.remove(entry.id)
+                                entries = WhitelistStore.list()
+                            }) {
+                                Icon(Icons.Default.Delete, "移除", tint = MaterialTheme.colorScheme.error)
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                    )
+                    HorizontalDivider()
                 }
+            }
+        }
+
+        Surface(color = MaterialTheme.colorScheme.surface) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        WhitelistStore.setList(emptyList())
+                        entries = emptyList()
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                ) { Text("清空白名单") }
+                Button(onClick = onClose, modifier = Modifier.weight(1f)) { Text("完成") }
             }
         }
     }
@@ -178,8 +184,8 @@ private fun WhitelistTab(padding: PaddingValues, onClose: () -> Unit) {
 
 /**
  * 会话勾选模式：查微信 DB 列出全部会话，勾选后合并进白名单。
- * ★ 不用嵌套 Scaffold（实测嵌套 Scaffold 的 topBar/bottomBar 在注入面板里不渲染），
- *   纯 Column 布局保证顶栏和底部按钮行一定可见。
+ * ★ 纯 Column 布局（顶栏 Row + 搜索框 + LazyColumn weight(1f) + 底部按钮行），
+ *   由 SettingsScreen 顶层直接渲染，不套 Scaffold。
  */
 @Composable
 private fun ConversationPicker(onConfirm: (List<WhitelistEntry>) -> Unit, onBack: () -> Unit) {
