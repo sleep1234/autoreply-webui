@@ -186,6 +186,7 @@ object WhitelistLauncher {
         pickerView = null
         pickerOwner?.onDestroy()
         pickerOwner = null
+        backHandler = null
         XposedBridge.log("$TAG 设置面板已关闭")
     }
 
