@@ -475,7 +475,7 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 9 | `1009010004`（5GCMP 未纳管）被误判为"非台州"——卡号输错/未纳管也触发该码，语义≠授权范围不一致 | 已修复（2026-12-21）：detectNonTaizhou 仅按 `1009003000..1009003999` 判定非台州；1009010004 落到下游展示原始错误，并清洗 `接口:prodInstQueryByAuth,返回结果:` 前缀。真机验证：8986111920703322038→"查询失败：未查询到卡实例信息…"；8986112520308954891→"非台州" |
 | 10 | 「微信后台时群里 @ 不操作，切前台才操作」——不是代码问题，是**双开容器（user 999）后台被 HyperOS 冻结/限流**：push 进程收到消息后主进程不响应，消息积压，切前台解冻才批量写库触发 hook | 已解决（2026-12-23）：模块改挂主空间 user 0，主空间微信后台调度正常，后台 1.5s 内实时入库+回复（logcat 证据：message INSERT → debounce fire → CTWing reply 全程 <3s，且前台是 u999 双开、u0 主空间在后台）。**结论：以后模块必须挂主空间，双开后台必冻，勿再回退** |
 | 11 | 多模块重构（2026-12-26）CI 连续失败：core 的 `PopupMenuHook` 引用了 loader 的 `WhitelistLauncher`，违反「core 不依赖 loader」分层 | 已修复（commit 09e1b94）：PopupMenuHook → loader/hook，WhitelistLauncher → loader/ui。**教训：跨模块引用 UI/启动类（Activity、Launcher）必须先归到 loader，core 只放纯业务逻辑** |
-| 12 | 「自动回复白名单」菜单入口的三种方案先后走错：①跳独立 Activity → 双开进程里 `Activity class {com.tencent.mm/dev.example...} does not exist`（类名被解析到微信包内）；②补全包名后跳 Activity → 用户指出「跳到模块应用里去了」，要**微信内直接弹出**；③全屏 overlay + FLAG_DIM_BEHIND → 「覆盖在微信上面一层，不像融为一体」 | 已修复（commit f07bd6c）：`WhitelistLauncher.showSettingsPicker` 用 **TYPE_APPLICATION_OVERLAY 底部面板**（85% 屏高、Gravity.BOTTOM、无 dimBehind、rounded corner），微信不离开前台。**教训：微信内 UI 一律走 overlay 底部面板，不要 startActivity** |
+| 12 | 「自动回复白名单」菜单入口的三种方案先后走错：①跳独立 Activity → 双开进程里 `Activity class {com.tencent.mm/dev.example...} does not exist`（类名被解析到微信包内）；②补全包名后跳 Activity → 用户指出「跳到模块应用里去了」，要**微信内直接弹出**；③TYPE_APPLICATION_OVERLAY 系统浮窗 → 返回键不关面板、微信却收到返回；退出到桌面手势后面板还浮在上层，用户判定「像浮窗不像微信内打开」 | 已修复（commit be7d427）：注入微信 Activity 的 `android.R.id.content` 视图层级 + hook dispatchKeyEvent/onBackPressed 消费返回 + onDestroy 随微信销毁。**教训：微信内 UI 一律注入微信视图层级，不要 startActivity、不要系统浮窗** |
 | 13 | 现代化白名单页把旧「添加会话」功能弄丢了（只显示已选白名单，无法从微信 DB 勾选添加） | 已修复（commit f07bd6c）：白名单页加「添加会话」按钮 → `ConversationPicker` 勾选模式，`WhitelistLauncher.queryConversationsBlocking()` 后台查 `WeDatabaseApi.queryConversations()`，勾选后合并进 WhitelistStore。**教训：重构 UI 时先盘点旧页面的全部功能再动手** |
 
 ---
@@ -492,4 +492,6 @@ git -c http.proxy=http://127.0.0.1:10808 -c https.proxy=http://127.0.0.1:10808 p
 
 ---
 
-> 最后更新: 2026-12-26（多模块重构 app/loader/core + 现代化设置面板 SettingsActivity + 修跨模块引用 CI 失败）
+**★ 设置面板浮层（2026-12-26 最终方案，commit be7d427）**：`WhitelistLauncher.showSettingsPicker` 把 ComposeView `addView` 到微信 Activity 的 `android.R.id.content`（**注入微信自己的视图层级**），**不是** TYPE_APPLICATION_OVERLAY 系统浮窗。行为差异（用户实测对比参考仓库）：①返回键：Xposed hook 宿主 Activity 的 `dispatchKeyEvent`/`onBackPressed`，面板显示时消费 BACK 先关面板，关闭后正常透传微信；②退出到桌面手势：面板是 DecorView 子视图，随 Activity onDestroy 一起销毁，整个微信退到桌面。**教训：微信内 UI 必须注入微信视图层级，系统浮窗在返回键/手势语义上和微信完全脱节，用户一眼能看出是浮窗**
+
+> 最后更新: 2026-12-26（设置面板改注入微信视图层级 + 现代化白名单页 + 添加会话功能）
