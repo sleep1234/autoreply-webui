@@ -6,8 +6,7 @@
 
 ## 〇、一句话总纲
 
-模块跑在**主空间微信（user 0）**。关键词路由 → webViewMutex 串行化 SPA 调用 → 格式化回复。
-⚠️ 原挂双开微信（user 999），因双开容器后台被 HyperOS 冻结导致「后台不响应、切前台才响应」（见已知问题 #10），已改挂主空间 user 0。
+模块跑在**双开微信（user 999）**（2026-12-26 用户确认当前启用在双开 999）。关键词路由 → webViewMutex 串行化 SPA 调用 → 格式化回复。
 **evaluateJavascript 的返回值永远可能是双重 JSON 转义的**，解析前必须 strip 外层引号 + `\"` → `"`。
 
 **非台州卡统一提醒**：所有操作（查询/诊断/解绑/批量IMEI）都先过 `detectNonTaizhou(raw)`。
@@ -91,9 +90,8 @@ core/    业务逻辑：ctwing/ hook/ trigger/ ui 数据层 WhitelistStore（不
 | `MainHook.kt` | ~260 | **入口**（loader）：handleLoadPackage + 消息捕获 + CTWing delay |
 | `TokenKeepAlive.kt` | ~105 | **保活**：30s tick + 30min 刷新 + JS 探针（检测 sandbox 被杀） |
 | `BufferedMessageTrigger.kt` | ~50 | **消息去重**：1.5s debounce + 5s max-wait |
-| `SettingsActivity.kt` | 新 | **设置面板**（loader）：独立 Compose Activity，底部 Tab（白名单/关于），Material3，LAUNCHER 入口 |
-| `WhitelistScreen.kt` | 升级 | **白名单 UI**（loader）：Scaffold + TopAppBar + 搜索栏，Material3 现代化 |
-| `WhitelistLauncher.kt` | loader/ui | **会话选择器**：PopupMenuHook 点「自动回复白名单」后拉起 |
+| `SettingsActivity.kt` | 新 | **设置面板**（loader）：独立 Compose Activity（桌面图标入口）+ 微信内底部面板 overlay 共用 `SettingsScreen`；白名单页含「添加会话」勾选模式 |
+| `WhitelistLauncher.kt` | loader/ui | **设置面板浮层**：`showSettingsPicker` 以底部面板 overlay 渲染 SettingsScreen（微信内弹出，不离开微信）|
 | `PopupMenuHook.kt` | loader/hook | **+菜单注入**：微信首页「+」菜单加白名单入口 |
 
 ---
@@ -477,6 +475,8 @@ ICCID:  Regex("8986\\d{15}")   // 8986 开头，恰好 19 位
 | 9 | `1009010004`（5GCMP 未纳管）被误判为"非台州"——卡号输错/未纳管也触发该码，语义≠授权范围不一致 | 已修复（2026-12-21）：detectNonTaizhou 仅按 `1009003000..1009003999` 判定非台州；1009010004 落到下游展示原始错误，并清洗 `接口:prodInstQueryByAuth,返回结果:` 前缀。真机验证：8986111920703322038→"查询失败：未查询到卡实例信息…"；8986112520308954891→"非台州" |
 | 10 | 「微信后台时群里 @ 不操作，切前台才操作」——不是代码问题，是**双开容器（user 999）后台被 HyperOS 冻结/限流**：push 进程收到消息后主进程不响应，消息积压，切前台解冻才批量写库触发 hook | 已解决（2026-12-23）：模块改挂主空间 user 0，主空间微信后台调度正常，后台 1.5s 内实时入库+回复（logcat 证据：message INSERT → debounce fire → CTWing reply 全程 <3s，且前台是 u999 双开、u0 主空间在后台）。**结论：以后模块必须挂主空间，双开后台必冻，勿再回退** |
 | 11 | 多模块重构（2026-12-26）CI 连续失败：core 的 `PopupMenuHook` 引用了 loader 的 `WhitelistLauncher`，违反「core 不依赖 loader」分层 | 已修复（commit 09e1b94）：PopupMenuHook → loader/hook，WhitelistLauncher → loader/ui。**教训：跨模块引用 UI/启动类（Activity、Launcher）必须先归到 loader，core 只放纯业务逻辑** |
+| 12 | 「自动回复白名单」菜单入口的三种方案先后走错：①跳独立 Activity → 双开进程里 `Activity class {com.tencent.mm/dev.example...} does not exist`（类名被解析到微信包内）；②补全包名后跳 Activity → 用户指出「跳到模块应用里去了」，要**微信内直接弹出**；③全屏 overlay + FLAG_DIM_BEHIND → 「覆盖在微信上面一层，不像融为一体」 | 已修复（commit f07bd6c）：`WhitelistLauncher.showSettingsPicker` 用 **TYPE_APPLICATION_OVERLAY 底部面板**（85% 屏高、Gravity.BOTTOM、无 dimBehind、rounded corner），微信不离开前台。**教训：微信内 UI 一律走 overlay 底部面板，不要 startActivity** |
+| 13 | 现代化白名单页把旧「添加会话」功能弄丢了（只显示已选白名单，无法从微信 DB 勾选添加） | 已修复（commit f07bd6c）：白名单页加「添加会话」按钮 → `ConversationPicker` 勾选模式，`WhitelistLauncher.queryConversationsBlocking()` 后台查 `WeDatabaseApi.queryConversations()`，勾选后合并进 WhitelistStore。**教训：重构 UI 时先盘点旧页面的全部功能再动手** |
 
 ---
 
