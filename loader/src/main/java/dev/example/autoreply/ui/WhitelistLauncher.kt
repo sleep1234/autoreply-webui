@@ -1,9 +1,10 @@
 package dev.example.autoreply.ui
 
 import android.app.Activity
-import android.graphics.PixelFormat
 import android.view.Gravity
-import android.view.WindowManager
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,12 +28,20 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
 import dev.example.autoreply.hook.WeDatabaseApi
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 设置面板浮层：由 PopupMenuHook 点击「自动回复白名单」菜单项后触发，
- * 以底部面板（bottom sheet）形式在微信进程内渲染 SettingsScreen，不离开微信。
+ * 设置面板：由 PopupMenuHook 点击「自动回复白名单」菜单项后触发。
+ *
+ * ★ 注入微信自己的视图层级（activity 的 content 容器），不是系统浮窗：
+ *   - 返回键：面板显示时消费 BACK，先关面板回到上一层；关闭后正常透传微信
+ *   - 退出到桌面手势：面板是微信 DecorView 的子视图，随微信 Activity 一起销毁，
+ *     整个微信退到桌面（和参考仓库行为一致）
  */
 object WhitelistLauncher {
 
@@ -41,24 +50,29 @@ object WhitelistLauncher {
     @Volatile private var pickerView: ComposeView? = null
     @Volatile private var pickerOwner: XposedLifecycleOwner? = null
 
+    /** 已挂过返回键/onDestroy hook 的 Activity 类，避免重复 hook */
+    private val hookedClasses = Collections.newSetFromMap(ConcurrentHashMap<Class<*>, Boolean>())
+
     fun isShowing(): Boolean = pickerView != null
 
     fun showSettingsPicker(activity: Activity) {
-        if (pickerView != null) return
+        // 旧面板若已随宿主 activity 销毁（parent 为 null），先清理再重新展示
+        val stale = pickerView?.takeIf { it.parent == null }
+        if (stale != null) {
+            pickerView = null
+            pickerOwner?.onDestroy()
+            pickerOwner = null
+        }
+        if (pickerView != null) {
+            dismissPicker()
+        }
 
-        val wm = activity.getSystemService(Activity.WINDOW_SERVICE) as WindowManager
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: run {
+            XposedBridge.log("$TAG 找不到 content 容器")
+            return
+        }
         val screenHeight = activity.resources.displayMetrics.heightPixels
         val panelHeight = (screenHeight * 0.85f).toInt()
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            panelHeight,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT,
-        )
-        params.gravity = Gravity.BOTTOM
 
         val owner = XposedLifecycleOwner.create()
         pickerOwner = owner
@@ -87,21 +101,73 @@ object WhitelistLauncher {
             }
         }
 
+        val params = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            panelHeight,
+            Gravity.BOTTOM,
+        )
+        content.addView(view, params)
+        pickerView = view
+
+        hookActivityLifecycle(activity)
+        XposedBridge.log("$TAG 设置面板已打开（注入微信视图层级，底部面板）")
+    }
+
+    /**
+     * 挂两类 hook（按 Activity 类去重）：
+     * 1. dispatchKeyEvent / onBackPressed：面板显示时消费返回，先关面板
+     * 2. onDestroy：宿主 activity 销毁（退出到桌面）→ 面板随微信一起消失
+     */
+    private fun hookActivityLifecycle(activity: Activity) {
+        val clazz = activity.javaClass
+        if (!hookedClasses.add(clazz)) return
+
+        XposedHelpers.findAndHookMethod(clazz, "dispatchKeyEvent", KeyEvent::class.java,
+            object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    if (pickerView == null) return
+                    val event = param.args[0] as? KeyEvent ?: return
+                    if (event.keyCode == KeyEvent.KEYCODE_BACK &&
+                        event.action == KeyEvent.ACTION_DOWN) {
+                        dismissPicker()
+                        param.result = true   // 消费掉，微信不收到这次返回
+                    }
+                }
+            })
+
         runCatching {
-            wm.addView(view, params)
-            pickerView = view
-            XposedBridge.log("$TAG 设置面板已打开（底部面板）")
+            XposedHelpers.findAndHookMethod(clazz, "onBackPressed",
+                object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (pickerView != null) {
+                            dismissPicker()
+                            param.result = true
+                        }
+                    }
+                })
         }.onFailure {
-            XposedBridge.log("$TAG addView 失败: ${it.message}")
-            owner.onDestroy()
-            pickerOwner = null
+            // 部分 Activity 基类没实现 onBackPressed（final/不存在），dispatchKeyEvent 已够
+            XposedBridge.log("$TAG onBackPressed hook 跳过: ${it.message}")
         }
+
+        XposedHelpers.findAndHookMethod(clazz, "onDestroy",
+            object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val v = pickerView ?: return
+                    // 宿主 activity 销毁 → 面板引用清掉（视图本身随 DecorView 一起销毁）
+                    if (v.context is Activity) {
+                        (v.parent as? ViewGroup)?.removeView(v)
+                        pickerView = null
+                        pickerOwner?.onDestroy()
+                        pickerOwner = null
+                    }
+                }
+            })
     }
 
     fun dismissPicker() {
         val view = pickerView ?: return
-        val wm = view.context.getSystemService(Activity.WINDOW_SERVICE) as? WindowManager ?: return
-        runCatching { wm.removeView(view) }
+        (view.parent as? ViewGroup)?.removeView(view)
         pickerView = null
         pickerOwner?.onDestroy()
         pickerOwner = null
