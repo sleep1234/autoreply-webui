@@ -1,6 +1,7 @@
 package dev.example.autoreply.ui
 
 import android.app.Activity
+import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -27,10 +28,11 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import de.robv.android.xposed.XposedBridge
+import dev.example.autoreply.hook.WeDatabaseApi
 
 /**
  * 设置面板浮层：由 PopupMenuHook 点击「自动回复白名单」菜单项后触发，
- * 直接在微信进程内以 WindowManager overlay 渲染 SettingsScreen（不离开微信）。
+ * 以底部面板（bottom sheet）形式在微信进程内渲染 SettingsScreen，不离开微信。
  */
 object WhitelistLauncher {
 
@@ -45,17 +47,18 @@ object WhitelistLauncher {
         if (pickerView != null) return
 
         val wm = activity.getSystemService(Activity.WINDOW_SERVICE) as WindowManager
+        val screenHeight = activity.resources.displayMetrics.heightPixels
+        val panelHeight = (screenHeight * 0.85f).toInt()
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            panelHeight,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-                WindowManager.LayoutParams.FLAG_DIM_BEHIND,
-            android.graphics.PixelFormat.TRANSLUCENT,
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
         )
-        params.gravity = Gravity.CENTER
-        params.dimAmount = 0.4f
+        params.gravity = Gravity.BOTTOM
 
         val owner = XposedLifecycleOwner.create()
         pickerOwner = owner
@@ -70,7 +73,12 @@ object WhitelistLauncher {
                 val colorScheme = if (dark) dynamicDarkColorScheme(ctx)
                                   else dynamicLightColorScheme(ctx)
                 MaterialTheme(colorScheme = colorScheme) {
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.background,
+                        shape = MaterialTheme.shapes.large,
+                        tonalElevation = 3.dp,
+                    ) {
                         Box(Modifier.fillMaxSize().padding(16.dp)) {
                             SettingsScreen(onClose = { dismissPicker() })
                         }
@@ -82,7 +90,7 @@ object WhitelistLauncher {
         runCatching {
             wm.addView(view, params)
             pickerView = view
-            XposedBridge.log("$TAG 设置面板已打开（overlay）")
+            XposedBridge.log("$TAG 设置面板已打开（底部面板）")
         }.onFailure {
             XposedBridge.log("$TAG addView 失败: ${it.message}")
             owner.onDestroy()
@@ -98,6 +106,13 @@ object WhitelistLauncher {
         pickerOwner?.onDestroy()
         pickerOwner = null
         XposedBridge.log("$TAG 设置面板已关闭")
+    }
+
+    /**
+     * 查询微信会话列表（主线程安全调用）。
+     */
+    fun queryConversationsBlocking(): List<WhitelistEntry> {
+        return if (WeDatabaseApi.isReady) WeDatabaseApi.queryConversations() else emptyList()
     }
 }
 
