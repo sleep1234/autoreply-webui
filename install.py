@@ -6,7 +6,7 @@ Usage: python install.py
 
 import subprocess, sys, os
 
-APK = "module/build/outputs/apk/debug/app-debug.apk"
+APK = "module/build/outputs/apk/debug/module-debug.apk"
 PKG = "com.tencent.mm"
 
 def run(cmd, **kw):

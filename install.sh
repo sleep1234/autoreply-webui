@@ -7,7 +7,7 @@ echo "=== Build ==="
 ./gradlew assembleDebug
 
 echo "=== Install ==="
-adb install -r module/build/outputs/apk/debug/app-debug.apk
+adb install -r module/build/outputs/apk/debug/module-debug.apk
 
 echo "=== Relaunch WeChat ==="
 adb shell am force-stop com.tencent.mm
