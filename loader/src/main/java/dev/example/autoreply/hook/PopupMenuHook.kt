@@ -5,6 +5,7 @@ import android.util.SparseArray
 import android.widget.BaseAdapter
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import dev.example.autoreply.ui.WhitelistLauncher
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod

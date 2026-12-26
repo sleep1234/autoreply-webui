@@ -1,4 +1,4 @@
-package dev.example.autoreply.hook
+package dev.example.autoreply.ui
 
 import android.app.Activity
 import android.view.Gravity
